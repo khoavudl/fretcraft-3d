@@ -71,7 +71,6 @@ export function TabTransportBar(props: TabTransportBarProps) {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".gp,.gp3,.gp4,.gp5,.gpx,.xml,.musicxml,.mxl,.cap"
           style={{ display: 'none' }}
           onChange={(e) => {
             const f = e.target.files?.[0];

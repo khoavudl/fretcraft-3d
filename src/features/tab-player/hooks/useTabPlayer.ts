@@ -45,6 +45,24 @@ const EMPTY_OVERLAY: FretboardOverlay = {
   techniqueArcs: [],
 };
 
+const SUPPORTED_TAB_EXTENSIONS = new Set([
+  'gp',
+  'gp3',
+  'gp4',
+  'gp5',
+  'gp6',
+  'gp7',
+  'gp8',
+  'gpx',
+  'xml',
+  'musicxml',
+  'mxl',
+  'cap',
+  'ptb',
+  'tef',
+  'tex',
+]);
+
 function getTabDisplayScale(width: number): number {
   if (width < 640) return 0.72;
   if (width < 960) return 0.82;
@@ -452,11 +470,23 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     const api = apiRef.current;
     if (!api) return;
     setFileError(null);
+    const dot = file.name.lastIndexOf('.');
+    const ext = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : '';
+    if (ext && !SUPPORTED_TAB_EXTENSIONS.has(ext)) {
+      setFileError(
+        `Định dạng "${file.name}" không được hỗ trợ. Hãy chọn file Guitar Pro (.gp, .gp3–.gp5, .gpx) hoặc MusicXML.`,
+      );
+      return;
+    }
     try {
       const buffer = await file.arrayBuffer();
       lastTickRef.current = 0;
       api.stop();
-      api.load(new Uint8Array(buffer));
+      const loaded = api.load(new Uint8Array(buffer));
+      if (!loaded) {
+        setFileError('Không thể đọc file Guitar Pro này. Hãy thử file .gp, .gp5 hoặc .gpx.');
+        return;
+      }
       setActiveSampleId('custom');
     } catch {
       setFileError('Không thể đọc file Guitar Pro này. Hãy thử file .gp, .gp5 hoặc .gpx.');
