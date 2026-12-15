@@ -1,0 +1,454 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlphaTabApi,
+  LayoutMode,
+  ScrollMode,
+  midi,
+  model,
+  synth,
+} from '@coderline/alphatab';
+import { acousticSynth } from '@/features/acoustic-audio';
+import type { FretboardOverlay, TabBeatVfxPayload, TabNoteLabelMode } from '@/shared';
+import { SAMPLE_TABS } from '../data/sampleTabs';
+import type { AudioMixMode, TabTheme, TabTrackInfo } from '../types';
+import {
+  mapBeatToOverlay,
+  mapBeatToVfxPayload,
+  type StringEffectCue,
+} from '../utils/beatToOverlay';
+import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
+import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
+
+const DARK_RESOURCES = {
+  staffLineColor: 'rgba(181, 167, 149, 0.32)',
+  barSeparatorColor: 'rgba(244, 236, 225, 0.25)',
+  barNumberColor: '#E59A3C',
+  mainGlyphColor: '#F4ECE1',
+  secondaryGlyphColor: 'rgba(244, 236, 225, 0.45)',
+  scoreInfoColor: '#E59A3C',
+};
+
+const LIGHT_RESOURCES = {
+  staffLineColor: '#9A9288',
+  barSeparatorColor: '#3A322B',
+  barNumberColor: '#B85D19',
+  mainGlyphColor: '#1E1915',
+  secondaryGlyphColor: 'rgba(30, 25, 21, 0.45)',
+  scoreInfoColor: '#1E1915',
+};
+
+const EMPTY_OVERLAY: FretboardOverlay = {
+  markers: [],
+  mutedStrings: [],
+  barres: [],
+  techniqueArcs: [],
+};
+
+export interface VisualBeatPulse {
+  beat: number;
+  total: number;
+  seq: number;
+}
+
+export interface UseTabPlayerOptions {
+  onStringEffects?: (cues: StringEffectCue[]) => void;
+  onBeatVfx?: (payload: TabBeatVfxPayload) => void;
+  onClearVfx?: () => void;
+}
+
+export function useTabPlayer(options?: UseTabPlayerOptions) {
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const apiRef = useRef<AlphaTabApi | null>(null);
+  const beatCounterRef = useRef(0);
+  const lastTickRef = useRef(0);
+  const pulseTimerRef = useRef<number | null>(null);
+  const pulseSeqRef = useRef(0);
+
+  const onStringEffectsRef = useRef(options?.onStringEffects);
+  onStringEffectsRef.current = options?.onStringEffects;
+  const onBeatVfxRef = useRef(options?.onBeatVfx);
+  onBeatVfxRef.current = options?.onBeatVfx;
+  const onClearVfxRef = useRef(options?.onClearVfx);
+  onClearVfxRef.current = options?.onClearVfx;
+
+  const [isReady, setIsReady] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [speed, setSpeedState] = useState(1);
+  const [isLooping, setIsLooping] = useState(false);
+  const [hasRange, setHasRange] = useState(false);
+  const [countIn, setCountIn] = useState(false);
+  const [metronome, setMetronome] = useState(false);
+  const [trainerEnabled, setTrainerEnabled] = useState(false);
+  const [trainerTarget] = useState(1.0);
+  const [trainerLap, setTrainerLap] = useState(1);
+  const [visualBeatPulse, setVisualBeatPulse] = useState<VisualBeatPulse | null>(null);
+  const [mixMode, setMixModeState] = useState<AudioMixMode>('full');
+  const [tabTheme, setTabThemeState] = useState<TabTheme>('dark');
+  const [noteLabelMode, setNoteLabelMode] = useState<TabNoteLabelMode>('note');
+  const [tracks, setTracks] = useState<TabTrackInfo[]>([]);
+  const [activeTrackIndex, setActiveTrackIndex] = useState(0);
+  const [activeSampleId, setActiveSampleId] = useState(SAMPLE_TABS[0].id);
+  const [scoreTitle, setScoreTitle] = useState(SAMPLE_TABS[0].title);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [overlay, setOverlay] = useState<FretboardOverlay>(EMPTY_OVERLAY);
+
+  const trainerEnabledRef = useRef(trainerEnabled);
+  trainerEnabledRef.current = trainerEnabled;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+
+  const applyMix = useCallback(
+    (api: AlphaTabApi, trackIdx: number, mode: AudioMixMode) => {
+      const score = api.score;
+      if (!score) return;
+      const targetTrack = score.tracks[trackIdx];
+      if (!targetTrack) return;
+
+      api.changeTrackSolo(score.tracks, false);
+      api.changeTrackMute(score.tracks, false);
+
+      if (mode === 'solo') {
+        api.changeTrackSolo([targetTrack], true);
+      } else if (mode === 'backing') {
+        api.changeTrackMute([targetTrack], true);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const container = sheetRef.current;
+    const scrollEl = scrollRef.current;
+    if (!container || !scrollEl) return;
+
+    const base = import.meta.env.BASE_URL;
+    const api = new AlphaTabApi(container, {
+      core: {
+        fontDirectory: `${base}font/`,
+        useWorkers: true,
+      },
+      display: {
+        layoutMode: LayoutMode.Page,
+        scale: 0.92,
+        resources: DARK_RESOURCES,
+      },
+      player: {
+        enablePlayer: true,
+        enableCursor: true,
+        enableUserInteraction: true,
+        soundFont: `${base}soundfont/sonivox.sf2`,
+        scrollElement: scrollEl,
+        scrollMode: ScrollMode.Continuous,
+        scrollOffsetY: -65,
+        scrollSpeed: 300,
+      },
+    });
+    apiRef.current = api;
+    api.midiEventsPlayedFilter = [midi.MidiEventType.AlphaTabMetronome];
+
+    api.playerReady.on(() => setIsReady(true));
+
+    api.playerStateChanged.on((args) => {
+      const playing = args.state === synth.PlayerState.Playing;
+      setIsPlaying(playing);
+      if (!playing) {
+        setVisualBeatPulse(null);
+      }
+    });
+
+    api.playbackRangeChanged.on((args) => {
+      setHasRange(args.playbackRange !== null);
+    });
+
+    api.playerPositionChanged.on((args) => {
+      const prev = lastTickRef.current;
+      lastTickRef.current = args.currentTick;
+
+      // Detect loop wrap when Speed Trainer is active
+      if (trainerEnabledRef.current && isPlayingRef.current && prev > args.currentTick + 120) {
+        const nextSpeed = computeNextTrainerSpeed(speedRef.current, trainerTarget, 0.05);
+        speedRef.current = nextSpeed;
+        setSpeedState(nextSpeed);
+        api.playbackSpeed = nextSpeed;
+        setTrainerLap((l) => l + 1);
+      }
+    });
+
+    api.midiEventsPlayed.on((args) => {
+      for (const ev of args.events) {
+        const meta = ev as unknown as {
+          isMetronome?: boolean;
+          metronomeNumerator?: number;
+        };
+        if (meta.isMetronome) {
+          const beatNum = ((meta.metronomeNumerator ?? 0) % 4) + 1;
+          pulseSeqRef.current += 1;
+          setVisualBeatPulse({ beat: beatNum, total: 4, seq: pulseSeqRef.current });
+
+          if (pulseTimerRef.current !== null) {
+            window.clearTimeout(pulseTimerRef.current);
+          }
+          pulseTimerRef.current = window.setTimeout(() => {
+            setVisualBeatPulse(null);
+          }, 680);
+        }
+      }
+    });
+
+    api.scoreLoaded.on((score) => {
+      setFileError(null);
+      setScoreTitle(score.title || 'Guitar Pro Tab');
+      lastTickRef.current = 0;
+      const parsedTracks: TabTrackInfo[] = score.tracks.map((t, idx) => {
+        const mainStaff = t.staves[0];
+        const tuning = mainStaff?.tuning ?? [];
+        const capo = mainStaff?.capo ?? 0;
+        return {
+          index: idx,
+          name: t.name || `Track ${idx + 1}`,
+          isPercussion: Boolean(t.isPercussion),
+          stringCount: tuning.length,
+          tuningLabel: formatTuning(tuning, capo),
+          capo,
+        };
+      });
+      setTracks(parsedTracks);
+
+      const defaultIdx = pickDefaultGuitarTrack(parsedTracks);
+      setActiveTrackIndex(defaultIdx);
+      const selectedTrack = score.tracks[defaultIdx];
+      if (selectedTrack) {
+        api.renderTracks([selectedTrack]);
+        applyMix(api, defaultIdx, mixMode);
+      }
+      setOverlay(EMPTY_OVERLAY);
+      onClearVfxRef.current?.();
+    });
+
+    api.playedBeatChanged.on((beat) => {
+      const { overlay: nextOverlay, stringEffects } = mapBeatToOverlay(
+        beat,
+        beat?.nextBeat,
+        'sharp',
+      );
+      setOverlay(nextOverlay);
+      if (stringEffects.length > 0) {
+        onStringEffectsRef.current?.(stringEffects);
+      }
+
+      const tempo = api.score?.tempo || 90;
+      const playSpeed = api.playbackSpeed || 1;
+      const ticks = beat?.playbackDuration || 480;
+      const durationMs = Math.max(140, (ticks / 960) * (60000 / (tempo * playSpeed)));
+      const masterBar = beat?.voice?.bar?.masterBar;
+      const keyRootPc = masterBar
+        ? resolveKeyRootPc(masterBar.keySignature, masterBar.keySignatureType)
+        : undefined;
+
+      beatCounterRef.current += 1;
+      const vfxPayload = mapBeatToVfxPayload(
+        beat,
+        beat?.nextBeat,
+        beatCounterRef.current,
+        durationMs,
+        'sharp',
+        keyRootPc,
+      );
+      if (vfxPayload.activeNotes.some((n) => n.technique === 'slide')) {
+        acousticSynth.playFretSqueak(0.45);
+      }
+      onBeatVfxRef.current?.(vfxPayload);
+    });
+
+    api.error.on((err) => {
+      setFileError(err.message || 'Không đọc được file tab này.');
+    });
+
+    api.tex(SAMPLE_TABS[0].alphaTex);
+
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+      onClearVfxRef.current?.();
+      api.destroy();
+      apiRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const togglePlayPause = useCallback(() => {
+    apiRef.current?.playPause();
+  }, []);
+
+  const stop = useCallback(() => {
+    lastTickRef.current = 0;
+    setVisualBeatPulse(null);
+    apiRef.current?.stop();
+    setOverlay(EMPTY_OVERLAY);
+    onClearVfxRef.current?.();
+  }, []);
+
+  const setSpeed = useCallback((nextSpeed: number) => {
+    setSpeedState(nextSpeed);
+    if (apiRef.current) {
+      apiRef.current.playbackSpeed = nextSpeed;
+    }
+  }, []);
+
+  const toggleLoop = useCallback(() => {
+    setIsLooping((prev) => {
+      const next = !prev;
+      if (apiRef.current) apiRef.current.isLooping = next;
+      return next;
+    });
+  }, []);
+
+  const toggleTrainer = useCallback(() => {
+    setTrainerEnabled((prev) => {
+      const next = !prev;
+      if (next) {
+        setTrainerLap(1);
+        setIsLooping(true);
+        if (apiRef.current) apiRef.current.isLooping = true;
+        if (speedRef.current >= trainerTarget) {
+          setSpeedState(0.65);
+          if (apiRef.current) apiRef.current.playbackSpeed = 0.65;
+        }
+      }
+      return next;
+    });
+  }, [trainerTarget]);
+
+  const clearPlaybackRange = useCallback(() => {
+    if (apiRef.current) {
+      apiRef.current.playbackRange = null;
+    }
+    setHasRange(false);
+  }, []);
+
+  const toggleCountIn = useCallback(() => {
+    setCountIn((prev) => {
+      const next = !prev;
+      if (apiRef.current) apiRef.current.countInVolume = next ? 1 : 0;
+      return next;
+    });
+  }, []);
+
+  const toggleMetronome = useCallback(() => {
+    setMetronome((prev) => {
+      const next = !prev;
+      if (apiRef.current) apiRef.current.metronomeVolume = next ? 1 : 0;
+      return next;
+    });
+  }, []);
+
+  const selectTrack = useCallback(
+    (trackIdx: number) => {
+      const api = apiRef.current;
+      if (!api || !api.score) return;
+      const track = api.score.tracks[trackIdx];
+      if (!track) return;
+      setActiveTrackIndex(trackIdx);
+      api.renderTracks([track]);
+      applyMix(api, trackIdx, mixMode);
+    },
+    [applyMix, mixMode],
+  );
+
+  const setMixMode = useCallback(
+    (mode: AudioMixMode) => {
+      setMixModeState(mode);
+      if (apiRef.current) {
+        applyMix(apiRef.current, activeTrackIndex, mode);
+      }
+    },
+    [activeTrackIndex, applyMix],
+  );
+
+  const loadSample = useCallback((sampleId: string) => {
+    const sample = SAMPLE_TABS.find((s) => s.id === sampleId);
+    if (!sample || !apiRef.current) return;
+    setActiveSampleId(sampleId);
+    setFileError(null);
+    lastTickRef.current = 0;
+    apiRef.current.stop();
+    apiRef.current.tex(sample.alphaTex);
+  }, []);
+
+  const loadFile = useCallback(async (file: File) => {
+    const api = apiRef.current;
+    if (!api) return;
+    setFileError(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      lastTickRef.current = 0;
+      api.stop();
+      api.load(new Uint8Array(buffer));
+      setActiveSampleId('custom');
+    } catch {
+      setFileError('Không thể đọc file Guitar Pro này. Hãy thử file .gp, .gp5 hoặc .gpx.');
+    }
+  }, []);
+
+  const setTabTheme = useCallback((theme: TabTheme) => {
+    setTabThemeState(theme);
+    const api = apiRef.current;
+    if (!api) return;
+    const raw = theme === 'dark' ? DARK_RESOURCES : LIGHT_RESOURCES;
+    const r = api.settings.display.resources;
+    r.staffLineColor = model.Color.fromJson(raw.staffLineColor)!;
+    r.barSeparatorColor = model.Color.fromJson(raw.barSeparatorColor)!;
+    r.barNumberColor = model.Color.fromJson(raw.barNumberColor)!;
+    r.mainGlyphColor = model.Color.fromJson(raw.mainGlyphColor)!;
+    r.secondaryGlyphColor = model.Color.fromJson(raw.secondaryGlyphColor)!;
+    r.scoreInfoColor = model.Color.fromJson(raw.scoreInfoColor)!;
+    api.updateSettings();
+    api.render();
+  }, []);
+
+  const activeTrack = tracks[activeTrackIndex] ?? null;
+
+  return {
+    sheetRef,
+    scrollRef,
+    isReady,
+    isPlaying,
+    speed,
+    isLooping,
+    hasRange,
+    countIn,
+    metronome,
+    trainerEnabled,
+    trainerTarget,
+    trainerLap,
+    visualBeatPulse,
+    mixMode,
+    tabTheme,
+    noteLabelMode,
+    tracks,
+    activeTrackIndex,
+    activeTrack,
+    activeSampleId,
+    scoreTitle,
+    fileError,
+    overlay,
+    togglePlayPause,
+    stop,
+    setSpeed,
+    toggleLoop,
+    toggleTrainer,
+    clearPlaybackRange,
+    toggleCountIn,
+    toggleMetronome,
+    selectTrack,
+    setMixMode,
+    loadSample,
+    loadFile,
+    setTabTheme,
+    setNoteLabelMode,
+  };
+}

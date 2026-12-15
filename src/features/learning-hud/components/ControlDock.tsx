@@ -1,0 +1,444 @@
+import { Music, Volume2, Waves } from 'lucide-react';
+import {
+  FLAT_NAMES,
+  PENTATONIC_BOX_CAGED_MAP,
+  SHARP_NAMES,
+} from '@/features/music-theory';
+import { STRING_LABELS } from '@/shared';
+import type {
+  AccidentalMode,
+  ChordQuality,
+  CombinedMode,
+  FretRangePreset,
+  LabelMode,
+  LearningState,
+  PentatonicBox,
+  PentatonicScaleMode,
+  PitchClass,
+  PluckedNoteInfo,
+  TriadInversion,
+  VoicingGroup,
+} from '@/shared';
+import { NoteLegend } from './NoteLegend';
+
+interface ControlDockProps {
+  state: LearningState;
+  tip: string;
+  activeNote: PluckedNoteInfo | null;
+  onRootChange: (pc: PitchClass) => void;
+  onQualityChange: (q: ChordQuality) => void;
+  onAccidentalChange: (mode: AccidentalMode) => void;
+  onLabelModeChange: (mode: LabelMode) => void;
+  onFretRangeChange: (range: FretRangePreset) => void;
+  onNaturalsOnlyChange: (val: boolean) => void;
+  onShowOctaveLinksChange: (val: boolean) => void;
+  onVoicingGroupChange: (g: VoicingGroup) => void;
+  onTriadInversionChange: (inv: TriadInversion) => void;
+  onPentatonicModeChange: (mode: PentatonicScaleMode) => void;
+  onPentatonicBoxChange: (box: 'ALL' | PentatonicBox) => void;
+  onShowCagedOnPentaChange: (val: boolean) => void;
+  onCombinedModeChange: (mode: CombinedMode) => void;
+  onShowChordTonesInCombinedChange: (val: boolean) => void;
+  onStrum: () => void;
+  onArpeggio: () => void;
+}
+
+const PITCH_CLASSES: PitchClass[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+const VOICING_GROUPS: Array<{ id: VoicingGroup; label: string }> = [
+  { id: '6-string', label: '6 dây' },
+  { id: '5-string', label: '5 dây' },
+  { id: '4-string', label: '4 dây (D)' },
+  { id: '4-string-drop2', label: '4 dây (Drop-2)' },
+  { id: '3-string-triad', label: '3 dây (Triad)' },
+];
+
+const QUALITIES: Array<{ id: ChordQuality; label: string }> = [
+  { id: 'major', label: 'Major' },
+  { id: 'minor', label: 'Minor' },
+  { id: '7', label: '7' },
+  { id: 'maj7', label: 'Maj7' },
+  { id: 'm7', label: 'm7' },
+];
+
+const COMBINED_MODES: Array<{ id: CombinedMode; label: string }> = [
+  { id: 'extended', label: 'Chạy chéo' },
+  { id: '1+2', label: 'Box 1–2' },
+  { id: '2+3', label: 'Box 2–3' },
+  { id: '3+4', label: 'Box 3–4' },
+  { id: '4+5', label: 'Box 4–5' },
+  { id: '5+1', label: 'Box 5–1' },
+];
+
+export function ControlDock(props: ControlDockProps) {
+  const { state, tip, activeNote } = props;
+  const noteNames = state.accidentalMode === 'flat' ? FLAT_NAMES : SHARP_NAMES;
+
+  const renderKeyPicker = (label: string) => (
+    <div className="dock-group">
+      <span className="dock-label">{label}</span>
+      <div className="note-grid">
+        {PITCH_CLASSES.map((pc) => (
+          <button
+            key={pc}
+            type="button"
+            className={`note-chip ${state.rootPc === pc ? 'is-active' : ''}`}
+            onClick={() => props.onRootChange(pc)}
+          >
+            {noteNames[pc]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const renderLabelModeToggle = (includeFinger: boolean) => (
+    <div className="dock-group">
+      <span className="dock-label">Hiển thị</span>
+      <div className="segmented-group">
+        <button
+          type="button"
+          className={`seg-btn ${state.labelMode === 'note' ? 'is-active' : ''}`}
+          onClick={() => props.onLabelModeChange('note')}
+        >
+          Nốt
+        </button>
+        <button
+          type="button"
+          className={`seg-btn ${state.labelMode === 'interval' ? 'is-active' : ''}`}
+          onClick={() => props.onLabelModeChange('interval')}
+        >
+          Bậc
+        </button>
+        {includeFinger && (
+          <button
+            type="button"
+            className={`seg-btn ${state.labelMode === 'finger' ? 'is-active' : ''}`}
+            onClick={() => props.onLabelModeChange('finger')}
+          >
+            Ngón
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderAccidentalToggle = () => (
+    <div className="dock-group">
+      <span className="dock-label">Dấu hóa</span>
+      <div className="segmented-group">
+        <button
+          type="button"
+          className={`seg-btn ${state.accidentalMode === 'sharp' ? 'is-active' : ''}`}
+          onClick={() => props.onAccidentalChange('sharp')}
+        >
+          #
+        </button>
+        <button
+          type="button"
+          className={`seg-btn ${state.accidentalMode === 'flat' ? 'is-active' : ''}`}
+          onClick={() => props.onAccidentalChange('flat')}
+        >
+          b
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="studio-dock" aria-label="Bảng điều khiển luyện tập">
+      <div className="studio-dock-head">
+        <div className="dock-head-left">
+          <p className="tip-text">{tip}</p>
+          <NoteLegend appMode="explore" stage={state.stage} quizLevel="find-note" />
+        </div>
+
+        {activeNote && (
+          <div className="note-readout">
+            <span className="readout-pos">
+              Dây {STRING_LABELS[activeNote.stringIndex]} ·{' '}
+              {activeNote.fret === 0 ? 'Buông' : `Ngăn ${activeNote.fret}`}
+            </span>
+            <span className="readout-note">{activeNote.noteNameWithOctave}</span>
+            <span className="readout-interval">{activeNote.intervalLabel}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="studio-dock-body">
+        {state.stage === 'naturals' && (
+          <div className="dock-row">
+            <div className="dock-group">
+              <span className="dock-label">Phạm vi</span>
+              <div className="segmented-group">
+                {(['0-5', '0-12', '0-20'] as FretRangePreset[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`seg-btn ${state.fretRange === r ? 'is-active' : ''}`}
+                    onClick={() => props.onFretRangeChange(r)}
+                  >
+                    Ngăn {r}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dock-group">
+              <span className="dock-label">Nốt</span>
+              <div className="segmented-group">
+                <button
+                  type="button"
+                  className={`seg-btn ${state.naturalsOnly ? 'is-active' : ''}`}
+                  onClick={() => props.onNaturalsOnlyChange(true)}
+                >
+                  Tự nhiên
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${!state.naturalsOnly ? 'is-active' : ''}`}
+                  onClick={() => props.onNaturalsOnlyChange(false)}
+                >
+                  Đủ 12 nốt
+                </button>
+              </div>
+            </div>
+
+            {!state.naturalsOnly && renderAccidentalToggle()}
+            {renderKeyPicker('Chủ âm')}
+          </div>
+        )}
+
+        {state.stage === 'octaves' && (
+          <div className="dock-row">
+            {renderKeyPicker('Chọn nốt cần tìm')}
+
+            <div className="dock-group">
+              <span className="dock-label">Liên kết</span>
+              <button
+                type="button"
+                className={`toggle-btn ${state.showOctaveLinks ? 'is-active' : ''}`}
+                onClick={() => props.onShowOctaveLinksChange(!state.showOctaveLinks)}
+              >
+                Nối quãng 8
+              </button>
+            </div>
+
+            <div className="dock-actions">
+              <button type="button" className="primary-btn" onClick={props.onStrum}>
+                <Volume2 size={15} />
+                Nghe mẫu
+              </button>
+            </div>
+          </div>
+        )}
+
+        {state.stage === 'voicings' && (
+          <div className="dock-row">
+            {renderKeyPicker('Chủ âm')}
+
+            <div className="dock-group">
+              <span className="dock-label">Thế tay</span>
+              <div className="segmented-group">
+                {VOICING_GROUPS.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`seg-btn ${state.voicingGroup === g.id ? 'is-active' : ''}`}
+                    onClick={() => props.onVoicingGroupChange(g.id)}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dock-group">
+              <span className="dock-label">Chất hợp âm</span>
+              <div className="segmented-group">
+                {QUALITIES.filter((q) =>
+                  state.voicingGroup === '3-string-triad'
+                    ? q.id === 'major' || q.id === 'minor'
+                    : true,
+                ).map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className={`seg-btn ${state.quality === q.id ? 'is-active' : ''}`}
+                    onClick={() => props.onQualityChange(q.id)}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {state.voicingGroup === '3-string-triad' && (
+              <div className="dock-group">
+                <span className="dock-label">Thế đảo</span>
+                <div className="segmented-group">
+                  {([0, 1, 2] as TriadInversion[]).map((inv) => (
+                    <button
+                      key={inv}
+                      type="button"
+                      className={`seg-btn ${state.triadInversion === inv ? 'is-active' : ''}`}
+                      onClick={() => props.onTriadInversionChange(inv)}
+                    >
+                      {inv === 0 ? 'Gốc' : `Đảo ${inv}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {renderLabelModeToggle(true)}
+
+            <div className="dock-actions">
+              <button type="button" className="primary-btn" onClick={props.onStrum}>
+                <Waves size={15} />
+                Quạt đàn
+              </button>
+              <button type="button" className="secondary-btn" onClick={props.onArpeggio}>
+                <Music size={15} />
+                Rải dây
+              </button>
+            </div>
+          </div>
+        )}
+
+        {state.stage === 'caged-penta' && (
+          <div className="dock-row">
+            {renderKeyPicker('Giọng')}
+
+            <div className="dock-group">
+              <span className="dock-label">Âm giai</span>
+              <div className="segmented-group">
+                <button
+                  type="button"
+                  className={`seg-btn ${state.pentatonicMode === 'minor' ? 'is-active' : ''}`}
+                  onClick={() => props.onPentatonicModeChange('minor')}
+                >
+                  Minor
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${state.pentatonicMode === 'major' ? 'is-active' : ''}`}
+                  onClick={() => props.onPentatonicModeChange('major')}
+                >
+                  Major
+                </button>
+              </div>
+            </div>
+
+            <div className="dock-group">
+              <span className="dock-label">Thế khóa CAGED</span>
+              <div className="segmented-group">
+                <button
+                  type="button"
+                  className={`seg-btn ${state.pentatonicBox === 'ALL' ? 'is-active' : ''}`}
+                  onClick={() => props.onPentatonicBoxChange('ALL')}
+                >
+                  Cả 5
+                </button>
+                {([1, 2, 3, 4, 5] as PentatonicBox[]).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    className={`seg-btn ${state.pentatonicBox === b ? 'is-active' : ''}`}
+                    onClick={() => props.onPentatonicBoxChange(b)}
+                  >
+                    {PENTATONIC_BOX_CAGED_MAP[b].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dock-group">
+              <span className="dock-label">Lớp chồng</span>
+              <button
+                type="button"
+                className={`toggle-btn ${state.showCagedOnPenta ? 'is-active' : ''}`}
+                onClick={() => props.onShowCagedOnPentaChange(!state.showCagedOnPenta)}
+              >
+                Khung CAGED
+              </button>
+            </div>
+
+            {renderLabelModeToggle(true)}
+
+            <div className="dock-actions">
+              <button type="button" className="primary-btn" onClick={props.onStrum}>
+                <Volume2 size={15} />
+                Nghe mẫu
+              </button>
+            </div>
+          </div>
+        )}
+
+        {state.stage === 'combined' && (
+          <div className="dock-row">
+            {renderKeyPicker('Giọng')}
+
+            <div className="dock-group">
+              <span className="dock-label">Âm giai</span>
+              <div className="segmented-group">
+                <button
+                  type="button"
+                  className={`seg-btn ${state.pentatonicMode === 'minor' ? 'is-active' : ''}`}
+                  onClick={() => props.onPentatonicModeChange('minor')}
+                >
+                  Minor
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${state.pentatonicMode === 'major' ? 'is-active' : ''}`}
+                  onClick={() => props.onPentatonicModeChange('major')}
+                >
+                  Major
+                </button>
+              </div>
+            </div>
+
+            <div className="dock-group">
+              <span className="dock-label">Đường nối</span>
+              <div className="segmented-group">
+                {COMBINED_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`seg-btn ${state.combinedMode === m.id ? 'is-active' : ''}`}
+                    onClick={() => props.onCombinedModeChange(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dock-group">
+              <span className="dock-label">Gợi ý</span>
+              <button
+                type="button"
+                className={`toggle-btn ${state.showChordTonesInCombined ? 'is-active' : ''}`}
+                onClick={() =>
+                  props.onShowChordTonesInCombinedChange(!state.showChordTonesInCombined)
+                }
+              >
+                Nốt hợp âm
+              </button>
+            </div>
+
+            {renderLabelModeToggle(false)}
+
+            <div className="dock-actions">
+              <button type="button" className="primary-btn" onClick={props.onStrum}>
+                <Volume2 size={15} />
+                Nghe mẫu
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
