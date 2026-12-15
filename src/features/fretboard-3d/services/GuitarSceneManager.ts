@@ -67,6 +67,11 @@ export class GuitarSceneManager {
   private lastHoverKey = '';
   private displacedStrings = new Set<number>();
   private disposed = false;
+  private currentPreset: CameraPreset = 'pov';
+  private lastAspectPortrait = false;
+  private activePointers = new Set<number>();
+  private hadMultiTouch = false;
+  private sceneFog: THREE.FogExp2;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
@@ -74,12 +79,14 @@ export class GuitarSceneManager {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x12100e);
-    this.scene.fog = new THREE.FogExp2(0x12100e, 0.045);
+    this.sceneFog = new THREE.FogExp2(0x12100e, 0.045);
+    this.scene.fog = this.sceneFog;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 40);
-    this.camera.position.copy(CAMERA_POSES.pov.position);
+    this.camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 65);
+    const initPose = this.getAdaptedPose('pov');
+    this.camera.position.copy(initPose.position);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(width, height);
@@ -120,14 +127,55 @@ export class GuitarSceneManager {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.zoomToCursor = true;
-    this.controls.target.copy(CAMERA_POSES.pov.target);
+    this.controls.target.copy(initPose.target);
     this.controls.minDistance = 0.7;
     this.controls.maxDistance = 8.5;
     this.controls.maxPolarAngle = Math.PI * 0.48;
     this.controls.minPolarAngle = 0.005;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    this.syncViewportCameraLimits(width, height);
+    this.lastAspectPortrait = width / Math.max(height, 1) < 1;
 
     this.bindEvents();
     this.requestRender();
+  }
+
+  private computeAspectScale(width: number, height: number): number {
+    const aspect = width / Math.max(height, 1);
+    if (aspect >= 1.15) return 1;
+    return Math.min(2.05, Math.pow(1.15 / Math.max(aspect, 0.42), 0.72));
+  }
+
+  private getAdaptedPose(preset: CameraPreset): CameraPose {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    const scale = this.computeAspectScale(width, height);
+    const base = CAMERA_POSES[preset];
+    if (scale <= 1.01) {
+      return {
+        position: base.position.clone(),
+        target: base.target.clone(),
+      };
+    }
+
+    const target = base.target.clone();
+    if (width / Math.max(height, 1) < 1) {
+      target.x -= 0.35 * (scale - 1);
+    }
+    const offset = base.position.clone().sub(base.target).multiplyScalar(scale);
+    return {
+      position: target.clone().add(offset),
+      target,
+    };
+  }
+
+  private syncViewportCameraLimits(width: number, height: number): void {
+    const scale = this.computeAspectScale(width, height);
+    this.controls.maxDistance = Math.max(8.5, 8.5 * scale * 1.25);
+    this.sceneFog.density = 0.045 / scale;
   }
 
   private setupLighting(): void {
@@ -161,6 +209,7 @@ export class GuitarSceneManager {
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointercancel', this.handlePointerCancel);
     dom.addEventListener('pointermove', this.handlePointerMove);
     dom.addEventListener('pointerleave', this.handlePointerLeave);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
@@ -178,6 +227,7 @@ export class GuitarSceneManager {
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointercancel', this.handlePointerCancel);
     dom.removeEventListener('pointermove', this.handlePointerMove);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
     dom.removeEventListener('wheel', this.handleWheel);
@@ -238,16 +288,35 @@ export class GuitarSceneManager {
   }
 
   private handlePointerDown = (e: PointerEvent): void => {
+    this.activePointers.add(e.pointerId);
+    if (this.activePointers.size > 1) {
+      this.hadMultiTouch = true;
+    }
     this.pointerDownPos.set(e.clientX, e.clientY);
     this.transitionTarget = null;
   };
 
+  private handlePointerCancel = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size === 0) {
+      this.hadMultiTouch = false;
+    }
+  };
+
   private handlePointerUp = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    if (this.hadMultiTouch) {
+      if (this.activePointers.size === 0) {
+        this.hadMultiTouch = false;
+      }
+      return;
+    }
+    const maxTapDist = e.pointerType === 'touch' ? 12 : 5;
     const dist = Math.hypot(
       e.clientX - this.pointerDownPos.x,
       e.clientY - this.pointerDownPos.y,
     );
-    if (dist > 5) return; // Dragged camera, not a click
+    if (dist > maxTapDist) return; // Dragged camera, not a click
     this.updatePointer(e);
     const hit = this.raycastHit();
     if (hit) {
@@ -257,6 +326,7 @@ export class GuitarSceneManager {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
     this.updatePointer(e);
     const hit = this.raycastHit();
     const hoverKey = hit ? `${hit.stringIndex}:${hit.fret}` : '';
@@ -293,16 +363,26 @@ export class GuitarSceneManager {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.syncViewportCameraLimits(width, height);
+    const isPortrait = width / Math.max(height, 1) < 1;
+    if (isPortrait !== this.lastAspectPortrait) {
+      this.lastAspectPortrait = isPortrait;
+      this.transitionTarget = this.getAdaptedPose(this.currentPreset);
+    }
     this.requestRender();
   };
 
   public setCameraPreset(preset: CameraPreset): void {
-    const targetPose = CAMERA_POSES[preset];
+    this.currentPreset = preset;
     if (preset === 'front') {
       this.controls.mouseButtons = {
         LEFT: THREE.MOUSE.PAN,
         MIDDLE: THREE.MOUSE.DOLLY,
         RIGHT: THREE.MOUSE.ROTATE,
+      };
+      this.controls.touches = {
+        ONE: THREE.TOUCH.PAN,
+        TWO: THREE.TOUCH.DOLLY_PAN,
       };
     } else {
       this.controls.mouseButtons = {
@@ -310,11 +390,12 @@ export class GuitarSceneManager {
         MIDDLE: THREE.MOUSE.DOLLY,
         RIGHT: THREE.MOUSE.PAN,
       };
+      this.controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      };
     }
-    this.transitionTarget = {
-      position: targetPose.position.clone(),
-      target: targetPose.target.clone(),
-    };
+    this.transitionTarget = this.getAdaptedPose(preset);
     this.requestRender();
   }
 

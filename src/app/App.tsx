@@ -96,6 +96,8 @@ function TabWorkspace({
         tracks={tabPlayer.tracks}
         activeTrackIndex={tabPlayer.activeTrackIndex}
         activeTrack={tabPlayer.activeTrack}
+        trackVolumes={tabPlayer.trackVolumes}
+        onTrackVolumeChange={tabPlayer.setTrackVolume}
         activeSampleId={tabPlayer.activeSampleId}
         onTogglePlay={tabPlayer.togglePlayPause}
         onStop={tabPlayer.stop}
@@ -125,7 +127,9 @@ function TabWorkspace({
 
 export function App() {
   const [appMode, setAppMode] = useState<AppMode>('explore');
-  const [splitPct, setSplitPct] = useState(50);
+  const [splitPct, setSplitPct] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 768 ? 42 : 50,
+  );
   const [tabHudState, setTabHudState] = useState<TabStudioHudState | null>(null);
   const spaceOverrideRef = useRef<(() => void) | null>(null);
   const quizReplayRef = useRef<(() => void) | null>(null);
@@ -145,14 +149,16 @@ export function App() {
     e.preventDefault();
     const onMove = (ev: PointerEvent) => {
       const pct = (ev.clientY / window.innerHeight) * 100;
-      setSplitPct(Math.max(30, Math.min(72, pct)));
+      setSplitPct(Math.max(26, Math.min(72, pct)));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   }, []);
 
   const activeOverlay =

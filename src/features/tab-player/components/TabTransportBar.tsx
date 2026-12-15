@@ -1,10 +1,11 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   FolderOpen,
   Moon,
   Pause,
   Play,
   Repeat,
+  SlidersHorizontal,
   Square,
   Sun,
   Timer,
@@ -15,6 +16,7 @@ import {
 import type { TabNoteLabelMode } from '@/shared';
 import { SAMPLE_TABS } from '../data/sampleTabs';
 import type { AudioMixMode, TabTheme, TabTrackInfo } from '../types';
+import { TrackPicker } from './TrackPicker';
 
 interface TabTransportBarProps {
   isReady: boolean;
@@ -31,6 +33,8 @@ interface TabTransportBarProps {
   tracks: TabTrackInfo[];
   activeTrackIndex: number;
   activeTrack: TabTrackInfo | null;
+  trackVolumes: Record<number, number>;
+  onTrackVolumeChange: (idx: number, volume: number) => void;
   activeSampleId: string;
   onTogglePlay: () => void;
   onStop: () => void;
@@ -52,10 +56,18 @@ const SPEED_PRESETS = [0.5, 0.75, 1];
 
 export function TabTransportBar(props: TabTransportBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const hasActiveExtra =
+    props.isLooping ||
+    props.trainerEnabled ||
+    props.countIn ||
+    props.metronome ||
+    props.mixMode !== 'full' ||
+    Math.abs(props.speed - 1) > 0.01;
 
   return (
-    <div className="tab-transport-bar">
-      <div className="transport-cluster">
+    <div className={`tab-transport-bar ${moreOpen ? 'is-expanded' : ''}`}>
+      <div className="transport-cluster transport-files">
         <input
           ref={fileInputRef}
           type="file"
@@ -69,7 +81,7 @@ export function TabTransportBar(props: TabTransportBarProps) {
         />
         <button
           type="button"
-          className="secondary-btn compact"
+          className="secondary-btn compact transport-extra"
           onClick={() => fileInputRef.current?.click()}
           title="Mở file Guitar Pro (.gp, .gp5, .gpx, MusicXML)"
         >
@@ -98,176 +110,196 @@ export function TabTransportBar(props: TabTransportBarProps) {
         </select>
       </div>
 
-      <div className="transport-cluster">
+      <div className="transport-cluster transport-playback">
         <button
           type="button"
           className="primary-btn compact"
           disabled={!props.isReady}
           onClick={props.onTogglePlay}
+          aria-label={props.isPlaying ? 'Tạm dừng' : 'Phát'}
           title="Phát / Tạm dừng (Space)"
         >
           {props.isPlaying ? <Pause size={14} /> : <Play size={14} />}
-          {props.isPlaying ? 'Tạm dừng' : 'Phát'}
+          <span className="play-label">{props.isPlaying ? 'Tạm dừng' : 'Phát'}</span>
         </button>
         <button
           type="button"
           className="icon-btn compact"
           disabled={!props.isReady}
           onClick={props.onStop}
+          aria-label="Dừng về đầu bài"
           title="Dừng về đầu bài"
         >
           <Square size={13} />
         </button>
 
-        <div className="segmented-group compact" title="Tốc độ phát">
-          {SPEED_PRESETS.map((sp) => (
-            <button
-              key={sp}
-              type="button"
-              className={`seg-btn ${Math.abs(props.speed - sp) < 0.01 ? 'is-active' : ''}`}
-              onClick={() => props.onSpeedChange(sp)}
-            >
-              {Math.round(sp * 100)}%
-            </button>
-          ))}
-          <input
-            type="range"
-            min={0.25}
-            max={1.25}
-            step={0.05}
-            value={props.speed}
-            onChange={(e) => props.onSpeedChange(Number(e.target.value))}
-            className="speed-slider"
-            title={`Tốc độ: ${Math.round(props.speed * 100)}%`}
-          />
-          <span className="speed-readout">{Math.round(props.speed * 100)}%</span>
-        </div>
+        <div className="transport-extra-group">
+          <div className="segmented-group compact" title="Tốc độ phát">
+            {SPEED_PRESETS.map((sp) => (
+              <button
+                key={sp}
+                type="button"
+                className={`seg-btn ${Math.abs(props.speed - sp) < 0.01 ? 'is-active' : ''}`}
+                onClick={() => props.onSpeedChange(sp)}
+              >
+                {Math.round(sp * 100)}%
+              </button>
+            ))}
+            <input
+              type="range"
+              min={0.25}
+              max={1.25}
+              step={0.05}
+              value={props.speed}
+              onChange={(e) => props.onSpeedChange(Number(e.target.value))}
+              className="speed-slider"
+              aria-label="Tốc độ phát"
+              title={`Tốc độ: ${Math.round(props.speed * 100)}%`}
+            />
+            <span className="speed-readout">{Math.round(props.speed * 100)}%</span>
+          </div>
 
-        <button
-          type="button"
-          className={`icon-btn compact ${props.isLooping ? 'is-active' : ''}`}
-          onClick={props.onToggleLoop}
-          title="Lặp lại đoạn đã chọn (hoặc cả bài)"
-        >
-          <Repeat size={14} />
-        </button>
-        <button
-          type="button"
-          className={`icon-btn compact ${props.trainerEnabled ? 'is-active' : ''}`}
-          onClick={props.onToggleTrainer}
-          title="Tăng tốc tự động (+5% mỗi vòng lặp)"
-        >
-          <TrendingUp size={14} />
-        </button>
-        {props.hasRange && (
           <button
             type="button"
-            className="icon-btn compact"
-            onClick={props.onClearRange}
-            title="Xóa đoạn A–B đã chọn"
+            className={`icon-btn compact ${props.isLooping ? 'is-active' : ''}`}
+            onClick={props.onToggleLoop}
+            aria-label="Lặp lại đoạn đã chọn"
+            title="Lặp lại đoạn đã chọn (hoặc cả bài)"
           >
-            <X size={14} />
+            <Repeat size={14} />
           </button>
-        )}
+          <button
+            type="button"
+            className={`icon-btn compact ${props.trainerEnabled ? 'is-active' : ''}`}
+            onClick={props.onToggleTrainer}
+            aria-label="Tăng tốc tự động"
+            title="Tăng tốc tự động (+5% mỗi vòng lặp)"
+          >
+            <TrendingUp size={14} />
+          </button>
+          {props.hasRange && (
+            <button
+              type="button"
+              className="icon-btn compact"
+              onClick={props.onClearRange}
+              aria-label="Xóa đoạn A-B đã chọn"
+              title="Xóa đoạn A–B đã chọn"
+            >
+              <X size={14} />
+            </button>
+          )}
 
-        <button
-          type="button"
-          className={`icon-btn compact ${props.countIn ? 'is-active' : ''}`}
-          onClick={props.onToggleCountIn}
-          title="Đếm nhịp 1-2-3-4 trước khi vào"
-        >
-          <Timer size={14} />
-        </button>
+          <button
+            type="button"
+            className={`icon-btn compact ${props.countIn ? 'is-active' : ''}`}
+            onClick={props.onToggleCountIn}
+            aria-label="Đếm nhịp trước khi vào"
+            title="Đếm nhịp 1-2-3-4 trước khi vào"
+          >
+            <Timer size={14} />
+          </button>
 
-        <button
-          type="button"
-          className={`icon-btn compact ${props.metronome ? 'is-active' : ''}`}
-          onClick={props.onToggleMetronome}
-          title="Tiếng gõ nhịp Metronome"
-        >
-          <Volume2 size={14} />
-        </button>
+          <button
+            type="button"
+            className={`icon-btn compact ${props.metronome ? 'is-active' : ''}`}
+            onClick={props.onToggleMetronome}
+            aria-label="Tiếng gõ nhịp Metronome"
+            title="Tiếng gõ nhịp Metronome"
+          >
+            <Volume2 size={14} />
+          </button>
+        </div>
       </div>
 
       <div className="transport-cluster transport-right">
         {props.tracks.length > 0 && (
-          <select
-            className="studio-select"
-            value={props.activeTrackIndex}
-            onChange={(e) => props.onSelectTrack(Number(e.target.value))}
-            title="Chọn track hiển thị lên cần đàn 3D"
-          >
-            {props.tracks.map((t) => (
-              <option key={t.index} value={t.index}>
-                {t.name}
-                {t.isPercussion ? ' (Trống)' : t.stringCount > 0 ? ` (${t.stringCount} dây)` : ''}
-              </option>
-            ))}
-          </select>
-        )}
-
-        <div className="segmented-group compact" title="Chế độ trộn tiếng">
-          <button
-            type="button"
-            className={`seg-btn ${props.mixMode === 'full' ? 'is-active' : ''}`}
-            onClick={() => props.onMixModeChange('full')}
-          >
-            Band
-          </button>
-          <button
-            type="button"
-            className={`seg-btn ${props.mixMode === 'solo' ? 'is-active' : ''}`}
-            onClick={() => props.onMixModeChange('solo')}
-          >
-            Solo
-          </button>
-          <button
-            type="button"
-            className={`seg-btn ${props.mixMode === 'backing' ? 'is-active' : ''}`}
-            onClick={() => props.onMixModeChange('backing')}
-            title="Tắt tiếng guitar chính để bạn tự đánh đè lên"
-          >
-            Tắt đàn
-          </button>
-        </div>
-
-        <div className="segmented-group compact" title="Hiển thị trên nốt 3D">
-          <button
-            type="button"
-            className={`seg-btn ${props.noteLabelMode === 'note' ? 'is-active' : ''}`}
-            onClick={() => props.onNoteLabelModeChange('note')}
-          >
-            Nốt
-          </button>
-          <button
-            type="button"
-            className={`seg-btn ${props.noteLabelMode === 'fret' ? 'is-active' : ''}`}
-            onClick={() => props.onNoteLabelModeChange('fret')}
-          >
-            Ngăn
-          </button>
-        </div>
-
-        {props.activeTrack && (
-          <span className="tuning-text" title="Lên dây & Capo của track đang chọn">
-            {props.activeTrack.tuningLabel}
-          </span>
+          <TrackPicker
+            tracks={props.tracks}
+            activeTrackIndex={props.activeTrackIndex}
+            volumes={props.trackVolumes}
+            onSelectTrack={props.onSelectTrack}
+            onVolumeChange={props.onTrackVolumeChange}
+          />
         )}
 
         <button
           type="button"
-          className="icon-btn compact"
-          onClick={() =>
-            props.onThemeChange(props.tabTheme === 'dark' ? 'light' : 'dark')
-          }
-          title={
-            props.tabTheme === 'dark'
-              ? 'Đổi nền Tab sang sáng'
-              : 'Đổi nền Tab sang tối'
-          }
+          className={`icon-btn compact transport-more-btn ${moreOpen || hasActiveExtra ? 'is-active' : ''}`}
+          onClick={() => setMoreOpen((v) => !v)}
+          aria-expanded={moreOpen}
+          aria-label={moreOpen ? 'Ẩn tùy chọn tab' : 'Mở thêm tùy chọn tab'}
+          title="Tốc độ, lặp đoạn, trộn tiếng và giao diện tab"
         >
-          {props.tabTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          <SlidersHorizontal size={14} />
         </button>
+
+        <div className="transport-extra-group">
+          <div className="segmented-group compact" title="Chế độ trộn tiếng">
+            <button
+              type="button"
+              className={`seg-btn ${props.mixMode === 'full' ? 'is-active' : ''}`}
+              onClick={() => props.onMixModeChange('full')}
+            >
+              Band
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${props.mixMode === 'solo' ? 'is-active' : ''}`}
+              onClick={() => props.onMixModeChange('solo')}
+            >
+              Solo
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${props.mixMode === 'backing' ? 'is-active' : ''}`}
+              onClick={() => props.onMixModeChange('backing')}
+              title="Tắt tiếng guitar chính để bạn tự đánh đè lên"
+            >
+              Tắt đàn
+            </button>
+          </div>
+
+          <div className="segmented-group compact" title="Hiển thị trên nốt 3D">
+            <button
+              type="button"
+              className={`seg-btn ${props.noteLabelMode === 'note' ? 'is-active' : ''}`}
+              onClick={() => props.onNoteLabelModeChange('note')}
+            >
+              Nốt
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${props.noteLabelMode === 'fret' ? 'is-active' : ''}`}
+              onClick={() => props.onNoteLabelModeChange('fret')}
+            >
+              Ngăn
+            </button>
+          </div>
+
+          {props.activeTrack && (
+            <span className="tuning-text" title="Lên dây & Capo của track đang chọn">
+              {props.activeTrack.tuningLabel}
+            </span>
+          )}
+
+          <button
+            type="button"
+            className="icon-btn compact"
+            onClick={() =>
+              props.onThemeChange(props.tabTheme === 'dark' ? 'light' : 'dark')
+            }
+            aria-label={
+              props.tabTheme === 'dark' ? 'Đổi nền Tab sang sáng' : 'Đổi nền Tab sang tối'
+            }
+            title={
+              props.tabTheme === 'dark'
+                ? 'Đổi nền Tab sang sáng'
+                : 'Đổi nền Tab sang tối'
+            }
+          >
+            {props.tabTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        </div>
       </div>
     </div>
   );

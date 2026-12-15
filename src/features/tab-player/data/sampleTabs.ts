@@ -52,4 +52,25 @@ export const SAMPLE_TABS: readonly SampleTab[] = [
   10.1 {h}.8 8.1.8 10.2 {h}.8 8.2.8 9.3 {sl}.8 7.3.8 5.3 {v}.4 |
 `,
   },
+  {
+    id: 'multi-track-demo',
+    title: 'Band 3 track (test mix)',
+    subtitle: 'Rhythm + Lead + Bass: thử chọn track, volume, Solo',
+    alphaTex: `
+\\title "Band 3 track"
+\\tempo 90
+\\track "Rhythm Guitar"
+  \\instrument 25
+  \\staff {tabs score}
+  0.3.4 0.2.4 0.1.4 0.2.4 | 2.4.4 2.3.4 2.2.4 2.3.4 |
+\\track "Lead Guitar"
+  \\instrument 27
+  \\staff {tabs score}
+  12.1.4 15.1.4 12.2.4 14.2.4 | 12.1.4 10.1.4 12.2.4 10.2.4 |
+\\track "Bass"
+  \\instrument 33
+  \\staff {tabs score}
+  0.4.2 0.4.2 | 2.4.2 2.4.2 |
+`,
+  },
 ];

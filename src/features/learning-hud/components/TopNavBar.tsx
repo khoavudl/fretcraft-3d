@@ -127,6 +127,7 @@ export function TopNavBar({
           type="button"
           className="icon-btn quiet"
           onClick={onToggleHud}
+          aria-label={hudHidden ? 'Hiện thanh điều khiển' : 'Thu gọn thanh điều khiển'}
           title={hudHidden ? 'Hiện thanh điều khiển (H)' : 'Thu gọn (H)'}
         >
           {hudHidden ? <Eye size={16} /> : <EyeOff size={16} />}

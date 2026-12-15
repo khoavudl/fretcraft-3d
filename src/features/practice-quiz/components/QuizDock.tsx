@@ -1,4 +1,14 @@
-import { Flame, HelpCircle, RotateCcw, SkipForward, Trash2, Volume2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Flame,
+  HelpCircle,
+  RotateCcw,
+  SkipForward,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
 import { NoteLegend } from '@/features/learning-hud';
 import { FLAT_NAMES, SHARP_NAMES, isNaturalPitchClass } from '@/features/music-theory';
 import { STRING_LABELS } from '@/shared';
@@ -35,6 +45,7 @@ const FRET_PRESETS: QuizFretPreset[] = ['0-5', '0-12', '5-12', '0-20'];
 
 export function QuizDock(props: QuizDockProps) {
   const { settings, question, feedback, stats, heatmap } = props;
+  const [collapsed, setCollapsed] = useState(false);
   const noteNames = settings.accidentalMode === 'flat' ? FLAT_NAMES : SHARP_NAMES;
   const answerPool = settings.naturalsOnly
     ? ALL_PCS.filter((pc) => isNaturalPitchClass(pc))
@@ -80,7 +91,10 @@ export function QuizDock(props: QuizDockProps) {
   };
 
   return (
-    <section className="studio-dock" aria-label="Bảng luyện tập phản xạ">
+    <section
+      className={`studio-dock ${collapsed ? 'is-collapsed' : ''}`}
+      aria-label="Bảng luyện tập phản xạ"
+    >
       <div className="studio-dock-head">
         <div className="dock-head-left">
           <span className="quiz-prompt-text">{renderPromptTitle()}</span>
@@ -97,13 +111,25 @@ export function QuizDock(props: QuizDockProps) {
           )}
         </div>
 
-        <div className="quiz-stats-pills">
-          <span className="stat-chip" title="Chuỗi đúng liên tiếp">
-            <Flame size={13} className="stat-flame" />
-            {stats.streak}
-          </span>
-          <span className="stat-chip">{accuracy}%</span>
-          <span className="stat-chip">{avgSec}s</span>
+        <div className="dock-head-right">
+          <div className="quiz-stats-pills">
+            <span className="stat-chip" title="Chuỗi đúng liên tiếp">
+              <Flame size={13} className="stat-flame" />
+              {stats.streak}
+            </span>
+            <span className="stat-chip">{accuracy}%</span>
+            <span className="stat-chip">{avgSec}s</span>
+          </div>
+          <button
+            type="button"
+            className="dock-collapse-btn"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Mở bảng luyện tập' : 'Thu gọn bảng luyện tập'}
+            title={collapsed ? 'Mở bảng luyện tập' : 'Thu gọn bảng luyện tập'}
+          >
+            {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
         </div>
       </div>
 

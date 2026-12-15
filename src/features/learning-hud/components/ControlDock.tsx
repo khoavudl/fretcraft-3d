@@ -1,4 +1,5 @@
-import { Music, Volume2, Waves } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, Music, Volume2, Waves } from 'lucide-react';
 import {
   FLAT_NAMES,
   PENTATONIC_BOX_CAGED_MAP,
@@ -73,6 +74,9 @@ const COMBINED_MODES: Array<{ id: CombinedMode; label: string }> = [
 export function ControlDock(props: ControlDockProps) {
   const { state, tip, activeNote } = props;
   const noteNames = state.accidentalMode === 'flat' ? FLAT_NAMES : SHARP_NAMES;
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-height: 520px)').matches,
+  );
 
   const renderKeyPicker = (label: string) => (
     <div className="dock-group">
@@ -146,23 +150,38 @@ export function ControlDock(props: ControlDockProps) {
   );
 
   return (
-    <section className="studio-dock" aria-label="Bảng điều khiển luyện tập">
+    <section
+      className={`studio-dock ${collapsed ? 'is-collapsed' : ''}`}
+      aria-label="Bảng điều khiển luyện tập"
+    >
       <div className="studio-dock-head">
         <div className="dock-head-left">
           <p className="tip-text">{tip}</p>
           <NoteLegend appMode="explore" stage={state.stage} quizLevel="find-note" />
         </div>
 
-        {activeNote && (
-          <div className="note-readout">
-            <span className="readout-pos">
-              Dây {STRING_LABELS[activeNote.stringIndex]} ·{' '}
-              {activeNote.fret === 0 ? 'Buông' : `Ngăn ${activeNote.fret}`}
-            </span>
-            <span className="readout-note">{activeNote.noteNameWithOctave}</span>
-            <span className="readout-interval">{activeNote.intervalLabel}</span>
-          </div>
-        )}
+        <div className="dock-head-right">
+          {activeNote && (
+            <div className="note-readout">
+              <span className="readout-pos">
+                Dây {STRING_LABELS[activeNote.stringIndex]} ·{' '}
+                {activeNote.fret === 0 ? 'Buông' : `Ngăn ${activeNote.fret}`}
+              </span>
+              <span className="readout-note">{activeNote.noteNameWithOctave}</span>
+              <span className="readout-interval">{activeNote.intervalLabel}</span>
+            </div>
+          )}
+          <button
+            type="button"
+            className="dock-collapse-btn"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Mở bảng điều khiển' : 'Thu gọn bảng điều khiển'}
+            title={collapsed ? 'Mở bảng điều khiển' : 'Thu gọn bảng điều khiển'}
+          >
+            {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+        </div>
       </div>
 
       <div className="studio-dock-body">

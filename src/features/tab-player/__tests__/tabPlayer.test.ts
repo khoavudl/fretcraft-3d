@@ -79,14 +79,17 @@ describe('beatToOverlay mapping', () => {
     expect(stringEffects[3].muted).toBe(true);
   });
 
-  it('parses all 3 built-in sample tabs cleanly via AlphaTexImporter', () => {
-    expect(SAMPLE_TABS).toHaveLength(3);
+  it('parses all 4 built-in sample tabs cleanly via AlphaTexImporter', () => {
+    expect(SAMPLE_TABS).toHaveLength(4);
     for (const tab of SAMPLE_TABS) {
       const imp = new importer.AlphaTexImporter();
       imp.initFromString(tab.alphaTex, new Settings());
       const score = imp.readScore();
       expect(score.tracks.length).toBeGreaterThanOrEqual(1);
-      expect(score.tracks[0].staves[0].bars.length).toBe(4);
+      expect(score.tracks[0].staves[0].bars.length).toBeGreaterThanOrEqual(2);
+      if (tab.id === 'multi-track-demo') {
+        expect(score.tracks.length).toBe(3);
+      }
     }
   });
 });

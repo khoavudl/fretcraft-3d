@@ -12,6 +12,7 @@ import type { FretboardOverlay, TabBeatVfxPayload, TabNoteLabelMode } from '@/sh
 import { SAMPLE_TABS } from '../data/sampleTabs';
 import type { AudioMixMode, TabTheme, TabTrackInfo } from '../types';
 import {
+  type BeatInput,
   mapBeatToOverlay,
   mapBeatToVfxPayload,
   type StringEffectCue,
@@ -43,6 +44,12 @@ const EMPTY_OVERLAY: FretboardOverlay = {
   barres: [],
   techniqueArcs: [],
 };
+
+function getTabDisplayScale(width: number): number {
+  if (width < 640) return 0.72;
+  if (width < 960) return 0.82;
+  return 0.92;
+}
 
 export interface VisualBeatPulse {
   beat: number;
@@ -88,11 +95,16 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [noteLabelMode, setNoteLabelMode] = useState<TabNoteLabelMode>('note');
   const [tracks, setTracks] = useState<TabTrackInfo[]>([]);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
+  const [trackVolumes, setTrackVolumes] = useState<Record<number, number>>({});
+  const activeTrackIndexRef = useRef(0);
+  activeTrackIndexRef.current = activeTrackIndex;
+  const mixModeRef = useRef<AudioMixMode>('full');
   const [activeSampleId, setActiveSampleId] = useState(SAMPLE_TABS[0].id);
   const [scoreTitle, setScoreTitle] = useState(SAMPLE_TABS[0].title);
   const [fileError, setFileError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<FretboardOverlay>(EMPTY_OVERLAY);
 
+  mixModeRef.current = mixMode;
   const trainerEnabledRef = useRef(trainerEnabled);
   trainerEnabledRef.current = trainerEnabled;
   const speedRef = useRef(speed);
@@ -125,6 +137,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     if (!container || !scrollEl) return;
 
     const base = import.meta.env.BASE_URL;
+    let appliedScale = getTabDisplayScale(window.innerWidth);
     const api = new AlphaTabApi(container, {
       core: {
         fontDirectory: `${base}font/`,
@@ -132,7 +145,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       },
       display: {
         layoutMode: LayoutMode.Page,
-        scale: 0.92,
+        scale: appliedScale,
         resources: DARK_RESOURCES,
       },
       player: {
@@ -149,7 +162,10 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     apiRef.current = api;
     api.midiEventsPlayedFilter = [midi.MidiEventType.AlphaTabMetronome];
 
-    api.playerReady.on(() => setIsReady(true));
+    api.playerReady.on(() => {
+      setIsReady(true);
+      applyMix(api, activeTrackIndexRef.current, mixModeRef.current);
+    });
 
     api.playerStateChanged.on((args) => {
       const playing = args.state === synth.PlayerState.Playing;
@@ -216,22 +232,39 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         };
       });
       setTracks(parsedTracks);
+      const vols: Record<number, number> = {};
+      score.tracks.forEach((t, idx) => {
+        vols[idx] = Math.max(0, Math.min(1, (t.playbackInfo.volume ?? 16) / 16));
+      });
+      setTrackVolumes(vols);
 
       const defaultIdx = pickDefaultGuitarTrack(parsedTracks);
       setActiveTrackIndex(defaultIdx);
+      activeTrackIndexRef.current = defaultIdx;
       const selectedTrack = score.tracks[defaultIdx];
       if (selectedTrack) {
         api.renderTracks([selectedTrack]);
-        applyMix(api, defaultIdx, mixMode);
+        applyMix(api, defaultIdx, mixModeRef.current);
       }
       setOverlay(EMPTY_OVERLAY);
       onClearVfxRef.current?.();
     });
 
-    api.playedBeatChanged.on((beat) => {
+    api.activeBeatsChanged.on((args) => {
+      // Only follow beats of the track chosen in the dropdown (all voices merged)
+      const trackBeats = args.activeBeats.filter(
+        (b) => b.voice.bar.staff.track.index === activeTrackIndexRef.current,
+      );
+      const beat = trackBeats[0];
+      const merged: BeatInput | null = beat
+        ? ({
+            notes: trackBeats.flatMap((b) => [...b.notes]),
+            nextBeat: beat.nextBeat,
+          } as unknown as BeatInput)
+        : null;
       const { overlay: nextOverlay, stringEffects } = mapBeatToOverlay(
-        beat,
-        beat?.nextBeat,
+        merged,
+        merged?.nextBeat,
         'sharp',
       );
       setOverlay(nextOverlay);
@@ -239,9 +272,13 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         onStringEffectsRef.current?.(stringEffects);
       }
 
+      if (!beat || !merged) {
+        onClearVfxRef.current?.();
+        return;
+      }
       const tempo = api.score?.tempo || 90;
       const playSpeed = api.playbackSpeed || 1;
-      const ticks = beat?.playbackDuration || 480;
+      const ticks = beat.playbackDuration || 480;
       const durationMs = Math.max(140, (ticks / 960) * (60000 / (tempo * playSpeed)));
       const masterBar = beat?.voice?.bar?.masterBar;
       const keyRootPc = masterBar
@@ -250,8 +287,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
 
       beatCounterRef.current += 1;
       const vfxPayload = mapBeatToVfxPayload(
-        beat,
-        beat?.nextBeat,
+        merged,
+        merged.nextBeat,
         beatCounterRef.current,
         durationMs,
         'sharp',
@@ -269,7 +306,26 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
 
     api.tex(SAMPLE_TABS[0].alphaTex);
 
+    let resizeTimer: number | null = null;
+    const handleResize = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        const nextScale = getTabDisplayScale(window.innerWidth);
+        if (Math.abs(nextScale - appliedScale) < 0.01) return;
+        if (!api.score || isPlayingRef.current) return;
+        appliedScale = nextScale;
+        api.settings.display.scale = nextScale;
+        api.updateSettings();
+        api.render();
+      }, 180);
+    };
+    window.addEventListener('resize', handleResize);
+
     return () => {
+      window.removeEventListener('resize', handleResize);
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
       if (pulseTimerRef.current !== null) {
         window.clearTimeout(pulseTimerRef.current);
       }
@@ -353,11 +409,24 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       const track = api.score.tracks[trackIdx];
       if (!track) return;
       setActiveTrackIndex(trackIdx);
+      activeTrackIndexRef.current = trackIdx;
+      setOverlay(EMPTY_OVERLAY);
+      onClearVfxRef.current?.();
       api.renderTracks([track]);
-      applyMix(api, trackIdx, mixMode);
+      applyMix(api, trackIdx, mixModeRef.current);
     },
-    [applyMix, mixMode],
+    [applyMix],
   );
+
+  const setTrackVolume = useCallback((trackIdx: number, volume: number) => {
+    const api = apiRef.current;
+    const track = api?.score?.tracks[trackIdx];
+    if (!api || !track) return;
+    const v = Math.max(0, Math.min(1, volume));
+    track.playbackInfo.volume = v * 16; // persists across MIDI reloads
+    api.changeTrackVolume([track], v);
+    setTrackVolumes((prev) => ({ ...prev, [trackIdx]: v }));
+  }, []);
 
   const setMixMode = useCallback(
     (mode: AudioMixMode) => {
@@ -432,6 +501,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     tracks,
     activeTrackIndex,
     activeTrack,
+    trackVolumes,
+    setTrackVolume,
     activeSampleId,
     scoreTitle,
     fileError,
