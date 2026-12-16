@@ -1,5 +1,9 @@
 export type AudioMixMode = 'full' | 'solo' | 'backing';
 
+export type SoundFontQuality = 'lite' | 'hq';
+
+export type StudioFxPreset = 'dry' | 'studio' | 'live';
+
 export type TabTheme = 'dark' | 'light';
 
 export interface TabTrackInfo {
@@ -9,6 +13,7 @@ export interface TabTrackInfo {
   stringCount: number;
   tuningLabel: string;
   capo: number;
+  program: number;
 }
 
 export interface SampleTab {

@@ -10,13 +10,21 @@ import {
 import { acousticSynth } from '@/features/acoustic-audio';
 import type { FretboardOverlay, TabBeatVfxPayload, TabNoteLabelMode } from '@/shared';
 import { SAMPLE_TABS } from '../data/sampleTabs';
-import type { AudioMixMode, TabTheme, TabTrackInfo } from '../types';
+import { attachStudioFx, type StudioFxController } from '../services/studioFxChain';
+import type {
+  AudioMixMode,
+  SoundFontQuality,
+  StudioFxPreset,
+  TabTheme,
+  TabTrackInfo,
+} from '../types';
 import {
   type BeatInput,
   mapBeatToOverlay,
   mapBeatToVfxPayload,
   type StringEffectCue,
 } from '../utils/beatToOverlay';
+import { humanizeMidiFile } from '../utils/midiHumanizer';
 import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
 import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
 
@@ -44,6 +52,8 @@ const EMPTY_OVERLAY: FretboardOverlay = {
   barres: [],
   techniqueArcs: [],
 };
+
+const soundFontCache: Partial<Record<SoundFontQuality, Uint8Array>> = {};
 
 const SUPPORTED_TAB_EXTENSIONS = new Set([
   'gp',
@@ -109,6 +119,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [trainerLap, setTrainerLap] = useState(1);
   const [visualBeatPulse, setVisualBeatPulse] = useState<VisualBeatPulse | null>(null);
   const [mixMode, setMixModeState] = useState<AudioMixMode>('full');
+  const [soundFontQuality, setSoundFontQualityState] = useState<SoundFontQuality>('lite');
+  const [soundFontProgress, setSoundFontProgress] = useState<number | null>(null);
+  const [studioFxPreset, setStudioFxPresetState] = useState<StudioFxPreset>('studio');
   const [tabTheme, setTabThemeState] = useState<TabTheme>('dark');
   const [noteLabelMode, setNoteLabelMode] = useState<TabNoteLabelMode>('note');
   const [tracks, setTracks] = useState<TabTrackInfo[]>([]);
@@ -123,6 +136,13 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [overlay, setOverlay] = useState<FretboardOverlay>(EMPTY_OVERLAY);
 
   mixModeRef.current = mixMode;
+  const soundFontQualityRef = useRef<SoundFontQuality>(soundFontQuality);
+  soundFontQualityRef.current = soundFontQuality;
+  const soundFontLoadingRef = useRef(false);
+  const studioFxRef = useRef<StudioFxController | null>(null);
+  const attachedAudioCtxRef = useRef<AudioContext | null>(null);
+  const studioFxPresetRef = useRef<StudioFxPreset>(studioFxPreset);
+  studioFxPresetRef.current = studioFxPreset;
   const trainerEnabledRef = useRef(trainerEnabled);
   trainerEnabledRef.current = trainerEnabled;
   const speedRef = useRef(speed);
@@ -162,6 +182,17 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     [],
   );
 
+  const ensureStudioFxAttached = useCallback((api: AlphaTabApi) => {
+    const ctx = (
+      api.player as unknown as { output?: { context?: AudioContext | null } } | null
+    )?.output?.context;
+    if (!ctx || ctx === attachedAudioCtxRef.current) return;
+
+    studioFxRef.current?.dispose();
+    studioFxRef.current = attachStudioFx(ctx, studioFxPresetRef.current);
+    attachedAudioCtxRef.current = ctx;
+  }, []);
+
   useEffect(() => {
     const container = sheetRef.current;
     const scrollEl = scrollRef.current;
@@ -188,19 +219,43 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         scrollMode: ScrollMode.Continuous,
         scrollOffsetY: -65,
         scrollSpeed: 300,
+        slide: {
+          simpleSlidePitchOffset: 4,
+          simpleSlideDurationRatio: 0.18,
+          shiftSlideDurationRatio: 0.35,
+        },
+        vibrato: {
+          noteSlightLength: 260,
+          noteSlightAmplitude: 0.25,
+          noteWideLength: 220,
+          noteWideAmplitude: 0.55,
+          beatSlightLength: 320,
+          beatSlightAmplitude: 0.35,
+          beatWideLength: 280,
+          beatWideAmplitude: 0.7,
+        },
       },
     });
     apiRef.current = api;
     api.midiEventsPlayedFilter = [midi.MidiEventType.AlphaTabMetronome];
+    ensureStudioFxAttached(api);
+
+    api.midiLoad.on((midiFile) => {
+      if (api.score) {
+        humanizeMidiFile(midiFile, api.score);
+      }
+    });
 
     api.playerReady.on(() => {
       setIsReady(true);
+      ensureStudioFxAttached(api);
       syncTrackVolumes(api);
       applyMix(api, activeTrackIndexRef.current, mixModeRef.current);
     });
 
     api.playerStateChanged.on((args) => {
       const playing = args.state === synth.PlayerState.Playing;
+      isPlayingRef.current = playing;
       setIsPlaying(playing);
       if (!playing) {
         setVisualBeatPulse(null);
@@ -261,6 +316,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
           stringCount: tuning.length,
           tuningLabel: formatTuning(tuning, capo),
           capo,
+          program: t.playbackInfo?.program ?? 25,
         };
       });
       setTracks(parsedTracks);
@@ -366,6 +422,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         window.clearTimeout(pulseTimerRef.current);
       }
       onClearVfxRef.current?.();
+      studioFxRef.current?.dispose();
+      studioFxRef.current = null;
+      attachedAudioCtxRef.current = null;
       api.destroy();
       apiRef.current = null;
     };
@@ -373,8 +432,11 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   }, []);
 
   const togglePlayPause = useCallback(() => {
-    apiRef.current?.playPause();
-  }, []);
+    const api = apiRef.current;
+    if (!api) return;
+    ensureStudioFxAttached(api);
+    api.playPause();
+  }, [ensureStudioFxAttached]);
 
   const stop = useCallback(() => {
     lastTickRef.current = 0;
@@ -475,6 +537,82 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     [applyMix],
   );
 
+  const setSoundFontQuality = useCallback(async (quality: SoundFontQuality) => {
+    const api = apiRef.current;
+    if (!api || soundFontLoadingRef.current || quality === soundFontQualityRef.current) {
+      return;
+    }
+
+    setFileError(null);
+    const cached = soundFontCache[quality];
+    if (cached) {
+      api.loadSoundFont(cached.slice(), false);
+      soundFontQualityRef.current = quality;
+      setSoundFontQualityState(quality);
+      return;
+    }
+
+    const base = import.meta.env.BASE_URL;
+    const url =
+      quality === 'hq'
+        ? `${base}soundfont/MuseScore_General.sf3`
+        : `${base}soundfont/sonivox.sf2`;
+
+    soundFontLoadingRef.current = true;
+    setSoundFontProgress(0);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      let bytes: Uint8Array;
+      const total = Number(res.headers.get('content-length') ?? 0);
+      const reader = res.body?.getReader();
+      if (reader) {
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.byteLength;
+            if (total > 0) {
+              setSoundFontProgress(Math.min(100, Math.round((received / total) * 100)));
+            }
+          }
+        }
+        bytes = new Uint8Array(received);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
+
+      soundFontCache[quality] = bytes;
+      if (apiRef.current === api) {
+        api.loadSoundFont(bytes.slice(), false);
+        soundFontQualityRef.current = quality;
+        setSoundFontQualityState(quality);
+      }
+    } catch {
+      setFileError('Không tải được bộ âm thanh HQ. Đang giữ bộ âm thanh hiện tại.');
+    } finally {
+      soundFontLoadingRef.current = false;
+      setSoundFontProgress(null);
+    }
+  }, []);
+
+  const setStudioFxPreset = useCallback((preset: StudioFxPreset) => {
+    setStudioFxPresetState(preset);
+    studioFxPresetRef.current = preset;
+    studioFxRef.current?.setPreset(preset);
+  }, []);
+
   const loadSample = useCallback((sampleId: string) => {
     const sample = SAMPLE_TABS.find((s) => s.id === sampleId);
     if (!sample || !apiRef.current) return;
@@ -545,6 +683,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     trainerLap,
     visualBeatPulse,
     mixMode,
+    soundFontQuality,
+    soundFontProgress,
+    studioFxPreset,
     tabTheme,
     noteLabelMode,
     tracks,
@@ -566,6 +707,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     toggleMetronome,
     selectTrack,
     setMixMode,
+    setSoundFontQuality,
+    setStudioFxPreset,
     loadSample,
     loadFile,
     setTabTheme,

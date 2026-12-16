@@ -91,6 +91,9 @@ function TabWorkspace({
         metronome={tabPlayer.metronome}
         trainerEnabled={tabPlayer.trainerEnabled}
         mixMode={tabPlayer.mixMode}
+        soundFontQuality={tabPlayer.soundFontQuality}
+        soundFontProgress={tabPlayer.soundFontProgress}
+        studioFxPreset={tabPlayer.studioFxPreset}
         tabTheme={tabPlayer.tabTheme}
         noteLabelMode={tabPlayer.noteLabelMode}
         tracks={tabPlayer.tracks}
@@ -109,6 +112,8 @@ function TabWorkspace({
         onToggleMetronome={tabPlayer.toggleMetronome}
         onSelectTrack={tabPlayer.selectTrack}
         onMixModeChange={tabPlayer.setMixMode}
+        onSoundFontQualityChange={tabPlayer.setSoundFontQuality}
+        onStudioFxPresetChange={tabPlayer.setStudioFxPreset}
         onSelectSample={tabPlayer.loadSample}
         onFileOpen={tabPlayer.loadFile}
         onThemeChange={tabPlayer.setTabTheme}

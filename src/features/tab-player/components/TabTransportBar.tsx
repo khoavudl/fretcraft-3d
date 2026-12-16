@@ -15,7 +15,13 @@ import {
 } from 'lucide-react';
 import type { TabNoteLabelMode } from '@/shared';
 import { SAMPLE_TABS } from '../data/sampleTabs';
-import type { AudioMixMode, TabTheme, TabTrackInfo } from '../types';
+import type {
+  AudioMixMode,
+  SoundFontQuality,
+  StudioFxPreset,
+  TabTheme,
+  TabTrackInfo,
+} from '../types';
 import { TrackPicker } from './TrackPicker';
 
 interface TabTransportBarProps {
@@ -28,6 +34,9 @@ interface TabTransportBarProps {
   metronome: boolean;
   trainerEnabled: boolean;
   mixMode: AudioMixMode;
+  soundFontQuality: SoundFontQuality;
+  soundFontProgress: number | null;
+  studioFxPreset: StudioFxPreset;
   tabTheme: TabTheme;
   noteLabelMode: TabNoteLabelMode;
   tracks: TabTrackInfo[];
@@ -46,6 +55,8 @@ interface TabTransportBarProps {
   onToggleMetronome: () => void;
   onSelectTrack: (idx: number) => void;
   onMixModeChange: (mode: AudioMixMode) => void;
+  onSoundFontQualityChange: (quality: SoundFontQuality) => void;
+  onStudioFxPresetChange: (preset: StudioFxPreset) => void;
   onSelectSample: (id: string) => void;
   onFileOpen: (file: File) => void;
   onThemeChange: (theme: TabTheme) => void;
@@ -63,6 +74,7 @@ export function TabTransportBar(props: TabTransportBarProps) {
     props.countIn ||
     props.metronome ||
     props.mixMode !== 'full' ||
+    props.soundFontQuality === 'hq' ||
     Math.abs(props.speed - 1) > 0.01;
 
   return (
@@ -255,6 +267,54 @@ export function TabTransportBar(props: TabTransportBarProps) {
               title="Tắt tiếng guitar chính để bạn tự đánh đè lên"
             >
               Tắt đàn
+            </button>
+          </div>
+
+          <div className="segmented-group compact" title="Chất lượng bộ âm thanh SoundFont">
+            <button
+              type="button"
+              className={`seg-btn ${props.soundFontQuality === 'lite' ? 'is-active' : ''}`}
+              disabled={props.soundFontProgress !== null}
+              onClick={() => props.onSoundFontQualityChange('lite')}
+              title="Bộ âm thanh mặc định nhẹ (sonivox.sf2, ~1.3 MB)"
+            >
+              Nhẹ
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${props.soundFontQuality === 'hq' ? 'is-active' : ''}`}
+              disabled={props.soundFontProgress !== null}
+              onClick={() => props.onSoundFontQualityChange('hq')}
+              title="Bộ âm thanh cả band chất lượng cao (MuseScore_General.sf3, ~38 MB — tải một lần khi chọn)"
+            >
+              {props.soundFontProgress !== null ? `HQ ${props.soundFontProgress}%` : 'HQ Band'}
+            </button>
+          </div>
+
+          <div className="segmented-group compact" title="Không gian âm thanh (EQ + Compressor + Reverb/Echo)">
+            <button
+              type="button"
+              className={`seg-btn ${props.studioFxPreset === 'dry' ? 'is-active' : ''}`}
+              onClick={() => props.onStudioFxPresetChange('dry')}
+              title="Khô: tắt toàn bộ hiệu ứng, nghe mộc nguyên bản để soi nốt"
+            >
+              Khô
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${props.studioFxPreset === 'studio' ? 'is-active' : ''}`}
+              onClick={() => props.onStudioFxPresetChange('studio')}
+              title="Studio: EQ ấm + Compressor + Room Reverb sạch (cắt bass 250 Hz) + Stereo Delay siêu mảnh"
+            >
+              Studio
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${props.studioFxPreset === 'live' ? 'is-active' : ''}`}
+              onClick={() => props.onStudioFxPresetChange('live')}
+              title="Live: Reverb sân khấu Unplugged rộng + Stereo Echo ấm cho tiếng dày và phiêu"
+            >
+              Live
             </button>
           </div>
 

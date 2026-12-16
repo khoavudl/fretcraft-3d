@@ -518,6 +518,11 @@ button:focus-visible {
   background: rgba(244, 236, 225, 0.2);
 }
 
+.secondary-btn.is-active {
+  background: rgba(79, 163, 165, 0.22);
+  color: #bcecee;
+}
+
 .primary-btn:active,
 .secondary-btn:active {
   transform: scale(0.97);

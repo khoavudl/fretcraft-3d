@@ -8,6 +8,12 @@ import {
 } from '../utils/beatToOverlay';
 import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
 import { SAMPLE_TABS } from '../data/sampleTabs';
+import { buildRoomImpulseData } from '../services/studioFxChain';
+import {
+  collectGuitarChannels,
+  collectHammerPullPairs,
+  humanizeMidiFile,
+} from '../utils/midiHumanizer';
 
 describe('trackSelector & tuning formatter', () => {
   it('skips percussion and bass to pick the 6-string guitar track', () => {
@@ -19,6 +25,7 @@ describe('trackSelector & tuning formatter', () => {
         stringCount: 0,
         tuningLabel: '',
         capo: 0,
+        program: 0,
       },
       {
         index: 1,
@@ -27,6 +34,7 @@ describe('trackSelector & tuning formatter', () => {
         stringCount: 4,
         tuningLabel: 'E-A-D-G',
         capo: 0,
+        program: 33,
       },
       {
         index: 2,
@@ -35,6 +43,7 @@ describe('trackSelector & tuning formatter', () => {
         stringCount: 6,
         tuningLabel: 'Chuẩn E-A-D-G-B-E',
         capo: 0,
+        program: 25,
       },
     ]);
     expect(idx).toBe(2);
@@ -227,5 +236,250 @@ describe('multi-track AlphaSynth channel volume restoration', () => {
     }
 
     expect(internalPlayer.synthesizer.channelGetMixVolume(track2Ch)).toBeGreaterThan(0.5);
+  });
+});
+
+describe('studioFxChain buildRoomImpulseData', () => {
+  it('generates bounded stereo wooden-room impulse data with decaying tail energy', () => {
+    const sampleRate = 48000;
+    const durationSec = 0.85;
+    const { left, right } = buildRoomImpulseData(sampleRate, durationSec, 2.8);
+
+    const expectedLen = Math.round(sampleRate * durationSec);
+    expect(left).toHaveLength(expectedLen);
+    expect(right).toHaveLength(expectedLen);
+
+    // Stereo channels differ for subtle room width
+    let diffCount = 0;
+    let earlyEnergy = 0;
+    let lateEnergy = 0;
+    const earlySplit = Math.floor(expectedLen * 0.25);
+    const lateStart = Math.floor(expectedLen * 0.75);
+
+    for (let i = 0; i < expectedLen; i++) {
+      expect(Number.isFinite(left[i])).toBe(true);
+      expect(Number.isFinite(right[i])).toBe(true);
+      expect(Math.abs(left[i])).toBeLessThanOrEqual(1);
+      expect(Math.abs(right[i])).toBeLessThanOrEqual(1);
+      if (left[i] !== right[i]) diffCount += 1;
+      if (i < earlySplit) earlyEnergy += left[i] * left[i];
+      if (i >= lateStart) lateEnergy += left[i] * left[i];
+    }
+
+    expect(diffCount).toBeGreaterThan(expectedLen * 0.5);
+    expect(earlyEnergy).toBeGreaterThan(lateEnergy);
+    expect(lateEnergy).toBeGreaterThan(0);
+
+    // Live Hall impulse (1.65s, decay 2.2) is longer than Studio Room and also decays smoothly
+    const liveHall = buildRoomImpulseData(sampleRate, 1.65, 2.2);
+    const liveExpectedLen = Math.round(sampleRate * 1.65);
+    expect(liveHall.left).toHaveLength(liveExpectedLen);
+    expect(liveHall.left.length).toBeGreaterThan(left.length);
+
+    let liveEarly = 0;
+    let liveLate = 0;
+    const liveEarlySplit = Math.floor(liveExpectedLen * 0.25);
+    const liveLateStart = Math.floor(liveExpectedLen * 0.75);
+    for (let i = 0; i < liveExpectedLen; i++) {
+      expect(Number.isFinite(liveHall.left[i])).toBe(true);
+      expect(Math.abs(liveHall.left[i])).toBeLessThanOrEqual(1);
+      if (i < liveEarlySplit) liveEarly += liveHall.left[i] * liveHall.left[i];
+      if (i >= liveLateStart) liveLate += liveHall.left[i] * liveHall.left[i];
+    }
+    expect(liveEarly).toBeGreaterThan(liveLate);
+    expect(liveLate).toBeGreaterThan(0);
+  });
+});
+
+describe('midiHumanizer True Sample Legato & Micro-Strum', () => {
+  it('micro-strums simultaneous 3+ note guitar chords, preserves event monotonicity, and leaves drums untouched', () => {
+    const settings = new Settings();
+    const imp = new importer.AlphaTexImporter();
+    imp.initFromString(
+      `\\title "Chord & Drums"
+\\track "Acoustic"
+  \\instrument 25
+  \\staff {tabs}
+  (0.6 2.5 2.4 1.3 0.2 0.1).2 0.1.8 2.1.8 3.1.8 0.1.8 |
+\\track "Drums"
+  \\instrument 0
+  \\staff {score}
+  :4 C4 D4 E4 F4 |`,
+      settings,
+    );
+    const score = imp.readScore();
+    score.tracks[1].staves[0].isPercussion = true;
+    score.tracks[1].playbackInfo.primaryChannel = 9;
+    score.tracks[1].playbackInfo.secondaryChannel = 9;
+
+    const guitarCh = collectGuitarChannels(score);
+    expect(guitarCh.has(score.tracks[0].playbackInfo.primaryChannel)).toBe(true);
+    expect(guitarCh.has(9)).toBe(false);
+
+    const mf = new midi.MidiFile();
+    const handler = new midi.AlphaSynthMidiFileHandler(mf);
+    const gen = new midi.MidiFileGenerator(score, settings, handler);
+    gen.applyTranspositionPitches = false;
+    gen.generate();
+
+    const drumTicksBefore = mf.tracks[0].events
+      .filter((e) => e.type === midi.MidiEventType.NoteOn && (e as midi.NoteOnEvent).channel === 9)
+      .map((e) => e.tick);
+
+    humanizeMidiFile(mf, score);
+
+    const events = mf.tracks[0].events;
+    // Monotonic tick order & EndOfTrack last
+    for (let i = 1; i < events.length; i++) {
+      expect(events[i].tick).toBeGreaterThanOrEqual(events[i - 1].tick);
+    }
+    expect(events[events.length - 1].type).toBe(midi.MidiEventType.EndOfTrack);
+
+    // First 6-note guitar chord should be micro-strummed across distinct ticks
+    const firstChordNoteOns = events
+      .filter(
+        (e) =>
+          e.type === midi.MidiEventType.NoteOn &&
+          (e as midi.NoteOnEvent).channel === score.tracks[0].playbackInfo.primaryChannel,
+      )
+      .slice(0, 6) as midi.NoteOnEvent[];
+    const uniqueChordTicks = new Set(firstChordNoteOns.map((e) => e.tick));
+    expect(uniqueChordTicks.size).toBeGreaterThanOrEqual(4);
+
+    // Every guitar NoteOn remains strictly before its paired NoteOff
+    const active = new Map<string, number>();
+    for (const ev of events) {
+      if (ev.type === midi.MidiEventType.NoteOn) {
+        const n = ev as midi.NoteOnEvent;
+        active.set(`${n.channel}:${n.noteKey}`, n.tick);
+      } else if (ev.type === midi.MidiEventType.NoteOff) {
+        const n = ev as midi.NoteOffEvent;
+        const onTick = active.get(`${n.channel}:${n.noteKey}`);
+        if (onTick !== undefined) {
+          expect(n.tick).toBeGreaterThan(onTick);
+          active.delete(`${n.channel}:${n.noteKey}`);
+        }
+      }
+    }
+
+    // Percussion channel 9 untouched
+    const drumTicksAfter = events
+      .filter((e) => e.type === midi.MidiEventType.NoteOn && (e as midi.NoteOnEvent).channel === 9)
+      .map((e) => e.tick);
+    expect(drumTicksAfter).toEqual(drumTicksBefore);
+  });
+
+  it('converts a 4 H 6 P 4 hammer-on/pull-off chain into one sustained NoteOn with PerNotePitchBend transitions', () => {
+    const settings = new Settings();
+    const imp = new importer.AlphaTexImporter();
+    imp.initFromString(
+      `\\title "Legato Test"
+\\track "Acoustic"
+  \\instrument 24
+  \\staff {tabs}
+  4.3 {h}.8 6.3 {h}.8 4.3.4 |`,
+      settings,
+    );
+    const score = imp.readScore();
+    const pairs = collectHammerPullPairs(score);
+    expect(pairs.size).toBeGreaterThanOrEqual(2);
+
+    const mf = new midi.MidiFile();
+    const handler = new midi.AlphaSynthMidiFileHandler(mf);
+    const gen = new midi.MidiFileGenerator(score, settings, handler);
+    gen.applyTranspositionPitches = false;
+    gen.generate();
+
+    const ch = score.tracks[0].playbackInfo.primaryChannel;
+    const noteOnsBefore = mf.tracks[0].events.filter(
+      (e) => e.type === midi.MidiEventType.NoteOn && (e as midi.NoteOnEvent).channel === ch,
+    );
+    expect(noteOnsBefore).toHaveLength(3);
+
+    humanizeMidiFile(mf, score);
+
+    const events = mf.tracks[0].events;
+    const noteOnsAfter = events.filter(
+      (e) => e.type === midi.MidiEventType.NoteOn && (e as midi.NoteOnEvent).channel === ch,
+    ) as midi.NoteOnEvent[];
+    const noteOffsAfter = events.filter(
+      (e) => e.type === midi.MidiEventType.NoteOff && (e as midi.NoteOffEvent).channel === ch,
+    ) as midi.NoteOffEvent[];
+    const bendsAfter = events.filter(
+      (e) =>
+        e.type === midi.MidiEventType.PerNotePitchBend &&
+        (e as midi.NoteBendEvent).channel === ch,
+    ) as midi.NoteBendEvent[];
+
+    // Hammered & pulled notes do not re-trigger NoteOn (zero fake pick attack)
+    expect(noteOnsAfter).toHaveLength(1);
+    expect(noteOffsAfter).toHaveLength(1);
+    expect(noteOffsAfter[0].tick).toBeGreaterThan(noteOnsAfter[0].tick);
+
+    // PerNotePitchBend carries pitch up +2 semitones then back to center (0)
+    const center = 2147483648;
+    const upBend = center + (center / 16) * 2;
+    expect(bendsAfter.some((b) => Math.abs(b.value - upBend) < 1024)).toBe(true);
+    expect(bendsAfter[bendsAfter.length - 1].value).toBe(center);
+
+    // Event ordering stays monotonic
+    for (let i = 1; i < events.length; i++) {
+      expect(events[i].tick).toBeGreaterThanOrEqual(events[i - 1].tick);
+    }
+  });
+
+  it('applies metric accents, alternate picking groove, and melodic peak contour to continuous 16th-note runs', () => {
+    const settings = new Settings();
+    const imp = new importer.AlphaTexImporter();
+    imp.initFromString(
+      `\\title "Continuous 16th Run"
+\\track "Lead"
+  \\instrument 25
+  \\staff {tabs}
+  0.1.16 2.1.16 3.1.16 5.1.16 7.1.16 5.1.16 3.1.16 2.1.16 |`,
+      settings,
+    );
+    const score = imp.readScore();
+    const mf = new midi.MidiFile();
+    const handler = new midi.AlphaSynthMidiFileHandler(mf);
+    const gen = new midi.MidiFileGenerator(score, settings, handler);
+    gen.applyTranspositionPitches = false;
+    gen.generate();
+
+    humanizeMidiFile(mf, score);
+
+    const events = mf.tracks[0].events;
+    const ch = score.tracks[0].playbackInfo.primaryChannel;
+    const noteOns = events.filter(
+      (e) => e.type === midi.MidiEventType.NoteOn && (e as midi.NoteOnEvent).channel === ch,
+    ) as midi.NoteOnEvent[];
+    expect(noteOns).toHaveLength(8);
+
+    // Downbeat (index 0) is noticeably stronger than off-beat 16th note (index 1)
+    expect(noteOns[0].noteVelocity - noteOns[1].noteVelocity).toBeGreaterThanOrEqual(12);
+
+    // Beat 2 downstroke (index 4, melodic peak fret 7) stands out vs adjacent off-beat notes (3 & 5)
+    expect(noteOns[4].noteVelocity).toBeGreaterThan(noteOns[3].noteVelocity);
+    expect(noteOns[4].noteVelocity).toBeGreaterThan(noteOns[5].noteVelocity);
+
+    // Monotonic order, NoteOff > NoteOn, EndOfTrack last
+    for (let i = 1; i < events.length; i++) {
+      expect(events[i].tick).toBeGreaterThanOrEqual(events[i - 1].tick);
+    }
+    expect(events[events.length - 1].type).toBe(midi.MidiEventType.EndOfTrack);
+    const active = new Map<string, number>();
+    for (const ev of events) {
+      if (ev.type === midi.MidiEventType.NoteOn) {
+        const n = ev as midi.NoteOnEvent;
+        active.set(`${n.channel}:${n.noteKey}`, n.tick);
+      } else if (ev.type === midi.MidiEventType.NoteOff) {
+        const n = ev as midi.NoteOffEvent;
+        const onTick = active.get(`${n.channel}:${n.noteKey}`);
+        if (onTick !== undefined) {
+          expect(n.tick).toBeGreaterThan(onTick);
+          active.delete(`${n.channel}:${n.noteKey}`);
+        }
+      }
+    }
   });
 });
