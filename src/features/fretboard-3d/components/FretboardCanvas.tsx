@@ -6,6 +6,7 @@ export interface FretboardCanvasProps {
   overlay: FretboardOverlay;
   labelMode: LabelMode;
   cameraPreset: CameraPreset;
+  capoFret?: number;
   onFretClick: (stringIndex: number, fret: number) => void;
   onFretHover?: (info: { stringIndex: number; fret: number } | null) => void;
   onSceneReady?: (manager: GuitarSceneManager) => void;
@@ -15,6 +16,7 @@ export function FretboardCanvas({
   overlay,
   labelMode,
   cameraPreset,
+  capoFret = 0,
   onFretClick,
   onFretHover,
   onSceneReady,
@@ -44,6 +46,10 @@ export function FretboardCanvas({
   useEffect(() => {
     managerRef.current?.setOverlay(overlay, labelMode);
   }, [overlay, labelMode]);
+
+  useEffect(() => {
+    managerRef.current?.setCapoFret(capoFret);
+  }, [capoFret]);
 
   useEffect(() => {
     managerRef.current?.setCameraPreset(cameraPreset);

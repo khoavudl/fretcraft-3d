@@ -33,6 +33,7 @@ interface TabStudioHudState {
 interface TabWorkspaceProps {
   onBeatVfx: (payload: TabBeatVfxPayload) => void;
   onLabelModeChange: (mode: TabNoteLabelMode) => void;
+  onCapoChange: (capoFret: number) => void;
   onClearVfx: () => void;
   onHudStateChange: (hud: TabStudioHudState | null) => void;
   spaceHandlerRef: React.MutableRefObject<(() => void) | null>;
@@ -41,6 +42,7 @@ interface TabWorkspaceProps {
 function TabWorkspace({
   onBeatVfx,
   onLabelModeChange,
+  onCapoChange,
   onClearVfx,
   onHudStateChange,
   spaceHandlerRef,
@@ -53,6 +55,11 @@ function TabWorkspace({
   useEffect(() => {
     onLabelModeChange(tabPlayer.noteLabelMode);
   }, [onLabelModeChange, tabPlayer.noteLabelMode]);
+
+  const activeCapo = tabPlayer.activeTrack?.capo ?? 0;
+  useEffect(() => {
+    onCapoChange(activeCapo);
+  }, [onCapoChange, activeCapo]);
 
   useEffect(() => {
     onHudStateChange({
@@ -75,9 +82,10 @@ function TabWorkspace({
     spaceHandlerRef.current = tabPlayer.togglePlayPause;
     return () => {
       spaceHandlerRef.current = null;
+      onCapoChange(0);
       onHudStateChange(null);
     };
-  }, [onHudStateChange, spaceHandlerRef, tabPlayer.togglePlayPause]);
+  }, [onCapoChange, onHudStateChange, spaceHandlerRef, tabPlayer.togglePlayPause]);
 
   return (
     <div className="tab-workspace-pane">
@@ -136,6 +144,7 @@ export function App() {
     typeof window !== 'undefined' && window.innerWidth <= 768 ? 42 : 50,
   );
   const [tabHudState, setTabHudState] = useState<TabStudioHudState | null>(null);
+  const [tabCapoFret, setTabCapoFret] = useState(0);
   const spaceOverrideRef = useRef<(() => void) | null>(null);
   const quizReplayRef = useRef<(() => void) | null>(null);
 
@@ -187,6 +196,7 @@ export function App() {
           overlay={activeOverlay}
           labelMode={activeLabelMode}
           cameraPreset={learning.state.cameraPreset}
+          capoFret={appMode === 'tab' ? tabCapoFret : 0}
           onFretClick={activeFretClick}
           onFretHover={appMode === 'explore' ? learning.handleFretHover : undefined}
           onSceneReady={learning.handleSceneReady}
@@ -277,6 +287,7 @@ export function App() {
           <TabWorkspace
             onBeatVfx={learning.triggerTabBeat}
             onLabelModeChange={learning.setTabLabelMode}
+            onCapoChange={setTabCapoFret}
             onClearVfx={learning.clearTabVfx}
             onHudStateChange={setTabHudState}
             spaceHandlerRef={spaceOverrideRef}

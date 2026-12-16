@@ -348,6 +348,12 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         (b) => b.voice.bar.staff.track.index === activeTrackIndexRef.current,
       );
       const beat = trackBeats[0];
+      const staff =
+        beat?.voice?.bar?.staff ?? api.score?.tracks[activeTrackIndexRef.current]?.staves[0];
+      const mappingOptions = {
+        capo: staff?.capo ?? 0,
+        tuningHighToLow: staff?.tuning,
+      };
       const merged: BeatInput | null = beat
         ? ({
             notes: trackBeats.flatMap((b) => [...b.notes]),
@@ -358,6 +364,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         merged,
         merged?.nextBeat,
         'sharp',
+        0,
+        mappingOptions,
       );
       setOverlay(nextOverlay);
       if (stringEffects.length > 0) {
@@ -385,6 +393,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         durationMs,
         'sharp',
         keyRootPc,
+        mappingOptions,
       );
       if (vfxPayload.activeNotes.some((n) => n.technique === 'slide')) {
         acousticSynth.playFretSqueak(0.45);

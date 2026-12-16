@@ -12,6 +12,7 @@ import {
   stringZ,
 } from '@/shared';
 import { GuitarRig, buildAcousticGuitarRig } from '../utils/guitarGeometry';
+import { CapoRenderer } from '../utils/capoMesh';
 import { OverlayRenderer } from '../utils/markerSprites';
 import { TabVfxEngine } from './TabVfxEngine';
 
@@ -50,6 +51,7 @@ export class GuitarSceneManager {
   private renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
   private rig: GuitarRig;
+  private capoRenderer: CapoRenderer;
   private overlayRenderer: OverlayRenderer;
   private tabVfx: TabVfxEngine;
   private hoverRing: THREE.Mesh;
@@ -103,6 +105,9 @@ export class GuitarSceneManager {
     this.rig = buildAcousticGuitarRig();
     this.scene.add(this.rig.rootGroup);
     this.renderer.shadowMap.needsUpdate = true;
+
+    this.capoRenderer = new CapoRenderer();
+    this.scene.add(this.capoRenderer.group);
 
     this.overlayRenderer = new OverlayRenderer();
     this.scene.add(this.overlayRenderer.group);
@@ -404,6 +409,13 @@ export class GuitarSceneManager {
     this.requestRender();
   }
 
+  public setCapoFret(capoFret: number): void {
+    if (this.capoRenderer.setFret(capoFret)) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.requestRender();
+    }
+  }
+
   public triggerTabBeat(payload: TabBeatVfxPayload): void {
     this.tabVfx.triggerBeat(payload, this.rig.strings);
     this.requestRender();
@@ -507,9 +519,12 @@ export class GuitarSceneManager {
           dz += disp * env;
         }
         if (Math.abs(lateralBend) > 0.0003) {
+          const capoFret = this.capoRenderer.fret;
+          const anchorLeftX =
+            capoFret > 0 && st.activeFret >= capoFret ? fretX(capoFret) : nX;
           const bendEnv =
             bx <= bendPeakX
-              ? Math.max(0, (bx - nX) / Math.max(0.1, bendPeakX - nX))
+              ? Math.max(0, (bx - anchorLeftX) / Math.max(0.1, bendPeakX - anchorLeftX))
               : Math.max(0, (bX - bx) / Math.max(0.1, bX - bendPeakX));
           dz += lateralBend * bendEnv;
         }
@@ -572,6 +587,7 @@ export class GuitarSceneManager {
     cancelAnimationFrame(this.animFrameId);
     this.unbindEvents();
     this.controls.dispose();
+    this.capoRenderer.dispose();
     this.overlayRenderer.clear();
     this.tabVfx.dispose();
     this.rig.dispose();

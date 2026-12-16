@@ -144,6 +144,73 @@ describe('mapBeatToVfxPayload', () => {
       { stringIndex: 3, fret: 9, noteName: 'E' },
     ]);
   });
+
+  it('offsets physical frets, sounding note names, slide/hammer targets, and upcoming notes by track capo and tuning', () => {
+    const standardTuning = [64, 59, 55, 50, 45, 40];
+    const cur: BeatInput = {
+      notes: [
+        { string: 6, fret: 0 }, // High e open on Capo 7 -> fret 7, sounding B
+        {
+          string: 3,
+          fret: 2,
+          slideOutType: 2,
+          slideTarget: { string: 3, fret: 4 },
+        }, // D string fret 2 on Capo 7 -> fret 9 (B), slides to 11 (C#)
+      ],
+    };
+    const next: BeatInput = {
+      notes: [{ string: 4, fret: 0 }], // G string open on Capo 7 -> fret 7, sounding D
+    };
+
+    const payload = mapBeatToVfxPayload(cur, next, 7, 500, 'sharp', undefined, {
+      capo: 7,
+      tuningHighToLow: standardTuning,
+    });
+    expect(payload.activeNotes[0]).toMatchObject({
+      stringIndex: 5,
+      fret: 7,
+      noteName: 'B',
+    });
+    expect(payload.activeNotes[1]).toMatchObject({
+      stringIndex: 2,
+      fret: 9,
+      noteName: 'B',
+      technique: 'slide',
+      slideToFret: 11,
+    });
+    expect(payload.upcomingNotes).toEqual([
+      { stringIndex: 3, fret: 7, noteName: 'D' },
+    ]);
+
+    const dropDTuning = [64, 59, 55, 50, 45, 38];
+    const { overlay, stringEffects } = mapBeatToOverlay(cur, next, 'sharp', 0, {
+      capo: 2,
+      tuningHighToLow: dropDTuning,
+    });
+    expect(overlay.markers[0]).toMatchObject({
+      stringIndex: 5,
+      fret: 2,
+      noteName: 'F#',
+    });
+    expect(overlay.techniqueArcs).toEqual([
+      { from: [2, 4], to: [2, 6], kind: 'slide' },
+    ]);
+    expect(stringEffects[0].fret).toBe(2);
+
+    const dropDOpen = mapBeatToOverlay(
+      { notes: [{ string: 1, fret: 0 }] },
+      null,
+      'sharp',
+      0,
+      { capo: 2, tuningHighToLow: dropDTuning },
+    );
+    expect(dropDOpen.overlay.markers[0]).toMatchObject({
+      stringIndex: 0,
+      fret: 2,
+      midi: 40,
+      noteName: 'E',
+    });
+  });
 });
 
 describe('speedTrainer & resolveKeyRootPc', () => {

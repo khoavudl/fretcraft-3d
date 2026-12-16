@@ -1,5 +1,5 @@
-import { getIntervalLabel, getMidi, getNoteName, getPitchClass } from '@/features/music-theory';
-import { NUM_FRETS, NUM_STRINGS } from '@/shared';
+import { getIntervalLabel, getNoteName } from '@/features/music-theory';
+import { NUM_FRETS, NUM_STRINGS, OPEN_MIDI } from '@/shared';
 import type {
   AccidentalMode,
   ActiveTabNote,
@@ -42,9 +42,38 @@ export interface StringEffectCue {
   muted?: boolean;
 }
 
+export interface BeatMappingOptions {
+  capo?: number;
+  tuningHighToLow?: readonly number[];
+}
+
 export interface BeatOverlayResult {
   overlay: FretboardOverlay;
   stringEffects: StringEffectCue[];
+}
+
+function getOpenMidi(stringIndex: number, tuningHighToLow?: readonly number[]): number {
+  if (tuningHighToLow && tuningHighToLow.length > 0) {
+    const idx = tuningHighToLow.length - 1 - stringIndex;
+    if (idx >= 0 && idx < tuningHighToLow.length) {
+      return tuningHighToLow[idx];
+    }
+  }
+  return OPEN_MIDI[stringIndex] ?? 40;
+}
+
+function resolveMidiAndPc(
+  stringIndex: number,
+  rawFret: number,
+  tuningHighToLow?: readonly number[],
+): { midi: number; pc: PitchClass } {
+  const midi = getOpenMidi(stringIndex, tuningHighToLow) + rawFret;
+  const pc = (((midi % 12) + 12) % 12) as PitchClass;
+  return { midi, pc };
+}
+
+function normalizeCapo(capo?: number): number {
+  return capo && capo > 0 ? Math.round(capo) : 0;
 }
 
 function toStringIndex(alphaTabString: number): number | null {
@@ -73,7 +102,10 @@ export function mapBeatToOverlay(
   nextBeat: BeatInput | null | undefined,
   accidentalMode: AccidentalMode = 'sharp',
   rootPc: PitchClass = 0,
+  options?: BeatMappingOptions,
 ): BeatOverlayResult {
+  const capo = normalizeCapo(options?.capo);
+  const tuning = options?.tuningHighToLow;
   const markers: NoteMarker[] = [];
   const techniqueArcs: TechniqueArc[] = [];
   const stringEffects: StringEffectCue[] = [];
@@ -89,12 +121,12 @@ export function mapBeatToOverlay(
   for (const note of currentBeat.notes) {
     const s = toStringIndex(note.string);
     if (s === null) continue;
-    const f = clampFret(note.fret);
+    const rawFret = note.fret + capo;
+    const f = clampFret(rawFret);
     const cellId = `${s}:${f}`;
     activeCells.add(cellId);
 
-    const midi = getMidi(s, f);
-    const pc = getPitchClass(s, f);
+    const { midi, pc } = resolveMidiAndPc(s, rawFret, tuning);
     const noteName = getNoteName(pc, accidentalMode);
     const bendSemitones = getBendSemitones(note);
     const hasVibrato = (note.vibrato ?? 0) > 0;
@@ -119,12 +151,12 @@ export function mapBeatToOverlay(
       if (ts !== null) {
         techniqueArcs.push({
           from: [s, f],
-          to: [ts, clampFret(note.slideTarget.fret)],
+          to: [ts, clampFret(note.slideTarget.fret + capo)],
           kind: 'slide',
         });
       }
     } else if (note.isHammerPullOrigin && note.hammerPullDestination) {
-      const destFret = clampFret(note.hammerPullDestination.fret);
+      const destFret = clampFret(note.hammerPullDestination.fret + capo);
       const kind = destFret >= f ? 'hammer' : 'pull';
       technique = kind;
       role = 'chord';
@@ -137,7 +169,7 @@ export function mapBeatToOverlay(
         });
       }
     } else if (note.hammerPullOrigin) {
-      const origFret = clampFret(note.hammerPullOrigin.fret);
+      const origFret = clampFret(note.hammerPullOrigin.fret + capo);
       const kind = f >= origFret ? 'hammer' : 'pull';
       technique = kind;
       role = 'chord';
@@ -182,11 +214,11 @@ export function mapBeatToOverlay(
     for (const note of nextBeat.notes) {
       const s = toStringIndex(note.string);
       if (s === null) continue;
-      const f = clampFret(note.fret);
+      const rawFret = note.fret + capo;
+      const f = clampFret(rawFret);
       if (activeCells.has(`${s}:${f}`)) continue;
 
-      const midi = getMidi(s, f);
-      const pc = getPitchClass(s, f);
+      const { midi, pc } = resolveMidiAndPc(s, rawFret, tuning);
       const noteName = getNoteName(pc, accidentalMode);
       markers.push({
         stringIndex: s,
@@ -220,7 +252,10 @@ export function mapBeatToVfxPayload(
   durationMs: number,
   accidentalMode: AccidentalMode = 'sharp',
   keyRootPc?: PitchClass,
+  options?: BeatMappingOptions,
 ): TabBeatVfxPayload {
+  const capo = normalizeCapo(options?.capo);
+  const tuning = options?.tuningHighToLow;
   const activeNotes: ActiveTabNote[] = [];
   const upcomingNotes: UpcomingTabNote[] = [];
 
@@ -228,8 +263,9 @@ export function mapBeatToVfxPayload(
     for (const note of currentBeat.notes) {
       const s = toStringIndex(note.string);
       if (s === null) continue;
-      const f = clampFret(note.fret);
-      const pc = getPitchClass(s, f);
+      const rawFret = note.fret + capo;
+      const f = clampFret(rawFret);
+      const { pc } = resolveMidiAndPc(s, rawFret, tuning);
       const noteName = getNoteName(pc, accidentalMode);
       const hasBend = Boolean(note.bendPoints && note.bendPoints.some((p) => p.value > 0));
       const hasSlide = (note.slideOutType ?? 0) > 0 && note.slideTarget != null;
@@ -257,15 +293,15 @@ export function mapBeatToVfxPayload(
         }));
       } else if (hasSlide && note.slideTarget) {
         technique = 'slide';
-        slideToFret = clampFret(note.slideTarget.fret);
+        slideToFret = clampFret(note.slideTarget.fret + capo);
       } else if (note.isHammerPullOrigin && note.hammerPullDestination) {
-        const destFret = clampFret(note.hammerPullDestination.fret);
+        const destFret = clampFret(note.hammerPullDestination.fret + capo);
         hammerPullKind = destFret >= f ? 'hammer' : 'pull';
         technique = hammerPullKind;
         hammerPullFromFret = f;
         hammerPullToFret = destFret;
       } else if (note.hammerPullOrigin) {
-        const origFret = clampFret(note.hammerPullOrigin.fret);
+        const origFret = clampFret(note.hammerPullOrigin.fret + capo);
         hammerPullKind = f >= origFret ? 'hammer' : 'pull';
         technique = hammerPullKind;
         hammerPullFromFret = origFret;
@@ -301,8 +337,9 @@ export function mapBeatToVfxPayload(
     for (const note of nextBeat.notes) {
       const s = toStringIndex(note.string);
       if (s === null) continue;
-      const f = clampFret(note.fret);
-      const pc = getPitchClass(s, f);
+      const rawFret = note.fret + capo;
+      const f = clampFret(rawFret);
+      const { pc } = resolveMidiAndPc(s, rawFret, tuning);
       upcomingNotes.push({
         stringIndex: s,
         fret: f,
