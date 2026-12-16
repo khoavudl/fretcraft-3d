@@ -130,6 +130,19 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
 
+  const syncTrackVolumes = useCallback((api: AlphaTabApi) => {
+    const score = api.score;
+    if (!score) return;
+    // AlphaSynth reuses channelList across scores and sets the previous song's
+    // metronomeChannel (maxChannel + 1, e.g. ch 2 after a 1-track song) to mixVolume 0.
+    // AlphaTab's own readyForPlayback only restores volumes for currently rendered
+    // tracks (`api.tracks`), leaving unrendered tracks (like Track 2 on ch 2) muted.
+    for (const track of score.tracks) {
+      const vol = Math.max(0, Math.min(1, (track.playbackInfo.volume ?? 16) / 16));
+      api.changeTrackVolume([track], vol);
+    }
+  }, []);
+
   const applyMix = useCallback(
     (api: AlphaTabApi, trackIdx: number, mode: AudioMixMode) => {
       const score = api.score;
@@ -182,6 +195,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
 
     api.playerReady.on(() => {
       setIsReady(true);
+      syncTrackVolumes(api);
       applyMix(api, activeTrackIndexRef.current, mixModeRef.current);
     });
 
@@ -262,6 +276,10 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       const selectedTrack = score.tracks[defaultIdx];
       if (selectedTrack) {
         api.renderTracks([selectedTrack]);
+        // Clear any stale mute/solo flags on higher channels left over from a previous score
+        // before AlphaTab's loadMidiForScore() applies this score's transposition pitches.
+        api.player?.resetChannelStates();
+        syncTrackVolumes(api);
         applyMix(api, defaultIdx, mixModeRef.current);
       }
       setOverlay(EMPTY_OVERLAY);
@@ -449,11 +467,12 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const setMixMode = useCallback(
     (mode: AudioMixMode) => {
       setMixModeState(mode);
+      mixModeRef.current = mode;
       if (apiRef.current) {
-        applyMix(apiRef.current, activeTrackIndex, mode);
+        applyMix(apiRef.current, activeTrackIndexRef.current, mode);
       }
     },
-    [activeTrackIndex, applyMix],
+    [applyMix],
   );
 
   const loadSample = useCallback((sampleId: string) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Settings, importer } from '@coderline/alphatab';
+import { Settings, importer, midi, synth } from '@coderline/alphatab';
 import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
 import {
   mapBeatToOverlay,
@@ -151,5 +151,81 @@ describe('speedTrainer & resolveKeyRootPc', () => {
     expect(resolveKeyRootPc(1, 1)).toBe(4); // E Minor
     expect(resolveKeyRootPc(-1, 0)).toBe(5); // F Major
     expect(resolveKeyRootPc(-1, 1)).toBe(2); // D Minor
+  });
+});
+
+describe('multi-track AlphaSynth channel volume restoration', () => {
+  it('restores Track 2 (channel 2) mixVolume after a 1-track score poisoned channel 2 as metronomeChannel', () => {
+    const settings = new Settings();
+    const loadTex = (tex: string) => {
+      const imp = new importer.AlphaTexImporter();
+      imp.initFromString(tex, settings);
+      return imp.readScore();
+    };
+    const buildMidi = (score: ReturnType<typeof loadTex>) => {
+      const mf = new midi.MidiFile();
+      const handler = new midi.AlphaSynthMidiFileHandler(mf);
+      const gen = new midi.MidiFileGenerator(score, settings, handler);
+      gen.applyTranspositionPitches = false;
+      gen.generate();
+      return mf;
+    };
+
+    const singleTrackScore = loadTex(SAMPLE_TABS[0].alphaTex);
+    const multiTrackScore = loadTex(SAMPLE_TABS[3].alphaTex); // 3 tracks: ch 0/1, 2/3, 4/5
+
+    const mkEvent = () => {
+      const listeners: Array<(...args: unknown[]) => void> = [];
+      return {
+        on(fn: (...args: unknown[]) => void) {
+          listeners.push(fn);
+          return () => {};
+        },
+        off() {},
+        trigger(...args: unknown[]) {
+          listeners.forEach((fn) => fn(...args));
+        },
+      };
+    };
+
+    const output = {
+      sampleRate: 44100,
+      ready: mkEvent(),
+      samplesPlayed: mkEvent(),
+      sampleRequest: mkEvent(),
+      open() {},
+      play() {},
+      pause() {},
+      destroy() {},
+      addSamples() {},
+      resetSamples() {},
+      activate() {},
+    };
+
+    const player = new synth.AlphaSynth(output as unknown as synth.ISynthOutput, 4096);
+    output.ready.trigger();
+    const internalPlayer = player as unknown as {
+      isSoundFontLoaded: boolean;
+      synthesizer: { channelGetMixVolume: (ch: number) => number };
+    };
+    internalPlayer.isSoundFontLoaded = true;
+
+    // 1. Load 1-track score first -> AlphaSynth assigns metronomeChannel = 2 with mixVolume 0
+    player.loadMidiFile(buildMidi(singleTrackScore));
+
+    // 2. Load 3-track score -> Track 2 uses primaryChannel 2, which is still stuck at mixVolume 0
+    player.loadMidiFile(buildMidi(multiTrackScore));
+    const track2Ch = multiTrackScore.tracks[1].playbackInfo.primaryChannel;
+    expect(track2Ch).toBe(2);
+    expect(internalPlayer.synthesizer.channelGetMixVolume(track2Ch)).toBe(0);
+
+    // 3. Restoring volumes for all tracks in the score (as syncTrackVolumes does) unmutes Track 2
+    for (const t of multiTrackScore.tracks) {
+      const vol = Math.max(0, Math.min(1, (t.playbackInfo.volume ?? 16) / 16));
+      player.setChannelVolume(t.playbackInfo.primaryChannel, vol);
+      player.setChannelVolume(t.playbackInfo.secondaryChannel, vol);
+    }
+
+    expect(internalPlayer.synthesizer.channelGetMixVolume(track2Ch)).toBeGreaterThan(0.5);
   });
 });
