@@ -73,4 +73,10 @@ export const SAMPLE_TABS: readonly SampleTab[] = [
   0.4.2 0.4.2 | 2.4.2 2.4.2 |
 `,
   },
+  {
+    id: 'hotel-california-hfo',
+    title: 'Hotel California (Hell Freezes Over)',
+    subtitle: 'The Eagles — Acoustic Live (.gp4)',
+    fileUrl: 'tabs/hotel-california-hell-freezes-over.gp4',
+  },
 ];

@@ -10,23 +10,25 @@ import {
   getTheoryTip,
   solveFretboardOverlay,
 } from '@/features/music-theory';
-import type {
-  AccidentalMode,
-  CameraPreset,
-  ChordQuality,
-  CombinedMode,
-  FretRangePreset,
-  LabelMode,
-  LearningStageId,
-  LearningState,
-  PentatonicBox,
-  PentatonicScaleMode,
-  PitchClass,
-  PluckedNoteInfo,
-  TabBeatVfxPayload,
-  TabNoteLabelMode,
-  TriadInversion,
-  VoicingGroup,
+import {
+  readPreferences,
+  savePreferences,
+  type AccidentalMode,
+  type CameraPreset,
+  type ChordQuality,
+  type CombinedMode,
+  type FretRangePreset,
+  type LabelMode,
+  type LearningStageId,
+  type LearningState,
+  type PentatonicBox,
+  type PentatonicScaleMode,
+  type PitchClass,
+  type PluckedNoteInfo,
+  type TabBeatVfxPayload,
+  type TabNoteLabelMode,
+  type TriadInversion,
+  type VoicingGroup,
 } from '@/shared';
 
 const INITIAL_STATE: LearningState = {
@@ -56,7 +58,15 @@ export function useLearningState(options?: {
 }) {
   const isExploreActive = options?.isExploreActive ?? true;
   const onSpaceOverride = options?.onSpaceOverride;
-  const [state, setState] = useState<LearningState>(INITIAL_STATE);
+  const [state, setState] = useState<LearningState>(() => {
+    const prefs = readPreferences();
+    return {
+      ...INITIAL_STATE,
+      ...(prefs.cameraPreset ? { cameraPreset: prefs.cameraPreset } : {}),
+      ...(prefs.accidentalMode ? { accidentalMode: prefs.accidentalMode } : {}),
+      ...(prefs.labelMode ? { labelMode: prefs.labelMode } : {}),
+    };
+  });
   const [lastPlucked, setLastPlucked] = useState<PluckedNoteInfo | null>(null);
   const [hoveredInfo, setHoveredInfo] = useState<PluckedNoteInfo | null>(null);
   const sceneRef = useRef<GuitarSceneManager | null>(null);
@@ -157,6 +167,7 @@ export function useLearningState(options?: {
   }, []);
 
   const setCameraPreset = useCallback((cameraPreset: CameraPreset) => {
+    savePreferences({ cameraPreset });
     setState((prev) => ({ ...prev, cameraPreset }));
   }, []);
 
@@ -169,10 +180,12 @@ export function useLearningState(options?: {
   }, []);
 
   const setAccidentalMode = useCallback((accidentalMode: AccidentalMode) => {
+    savePreferences({ accidentalMode });
     setState((prev) => ({ ...prev, accidentalMode }));
   }, []);
 
   const setLabelMode = useCallback((labelMode: LabelMode) => {
+    savePreferences({ labelMode });
     setState((prev) => ({ ...prev, labelMode }));
   }, []);
 

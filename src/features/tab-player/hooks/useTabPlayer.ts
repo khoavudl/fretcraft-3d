@@ -8,7 +8,12 @@ import {
   synth,
 } from '@coderline/alphatab';
 import { acousticSynth } from '@/features/acoustic-audio';
-import type { FretboardOverlay, TabBeatVfxPayload, TabNoteLabelMode } from '@/shared';
+import {
+  readPreferences,
+  savePreferences,
+  type TabBeatVfxPayload,
+  type TabNoteLabelMode,
+} from '@/shared';
 import { SAMPLE_TABS } from '../data/sampleTabs';
 import { attachStudioFx, type StudioFxController } from '../services/studioFxChain';
 import type {
@@ -18,12 +23,7 @@ import type {
   TabTheme,
   TabTrackInfo,
 } from '../types';
-import {
-  type BeatInput,
-  mapBeatToOverlay,
-  mapBeatToVfxPayload,
-  type StringEffectCue,
-} from '../utils/beatToOverlay';
+import { type BeatInput, mapBeatToVfxPayload } from '../utils/beatToOverlay';
 import { humanizeMidiFile } from '../utils/midiHumanizer';
 import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
 import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
@@ -44,13 +44,6 @@ const LIGHT_RESOURCES = {
   mainGlyphColor: '#1E1915',
   secondaryGlyphColor: 'rgba(30, 25, 21, 0.45)',
   scoreInfoColor: '#1E1915',
-};
-
-const EMPTY_OVERLAY: FretboardOverlay = {
-  markers: [],
-  mutedStrings: [],
-  barres: [],
-  techniqueArcs: [],
 };
 
 const soundFontCache: Partial<Record<SoundFontQuality, Uint8Array>> = {};
@@ -86,12 +79,13 @@ export interface VisualBeatPulse {
 }
 
 export interface UseTabPlayerOptions {
-  onStringEffects?: (cues: StringEffectCue[]) => void;
+  isActive?: boolean;
   onBeatVfx?: (payload: TabBeatVfxPayload) => void;
   onClearVfx?: () => void;
 }
 
 export function useTabPlayer(options?: UseTabPlayerOptions) {
+  const isActive = options?.isActive ?? true;
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<AlphaTabApi | null>(null);
@@ -99,14 +93,20 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const lastTickRef = useRef(0);
   const pulseTimerRef = useRef<number | null>(null);
   const pulseSeqRef = useRef(0);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const needsRelayoutRef = useRef(false);
+  const appliedScaleRef = useRef(
+    getTabDisplayScale(typeof window !== 'undefined' ? window.innerWidth : 1200),
+  );
+  const sampleRequestIdRef = useRef(0);
 
-  const onStringEffectsRef = useRef(options?.onStringEffects);
-  onStringEffectsRef.current = options?.onStringEffects;
   const onBeatVfxRef = useRef(options?.onBeatVfx);
   onBeatVfxRef.current = options?.onBeatVfx;
   const onClearVfxRef = useRef(options?.onClearVfx);
   onClearVfxRef.current = options?.onClearVfx;
 
+  const [initialPrefs] = useState(() => readPreferences());
   const [isReady, setIsReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeedState] = useState(1);
@@ -118,22 +118,25 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [trainerTarget] = useState(1.0);
   const [trainerLap, setTrainerLap] = useState(1);
   const [visualBeatPulse, setVisualBeatPulse] = useState<VisualBeatPulse | null>(null);
-  const [mixMode, setMixModeState] = useState<AudioMixMode>('full');
+  const [mixMode, setMixModeState] = useState<AudioMixMode>(() => initialPrefs.mixMode ?? 'full');
   const [soundFontQuality, setSoundFontQualityState] = useState<SoundFontQuality>('lite');
   const [soundFontProgress, setSoundFontProgress] = useState<number | null>(null);
-  const [studioFxPreset, setStudioFxPresetState] = useState<StudioFxPreset>('studio');
-  const [tabTheme, setTabThemeState] = useState<TabTheme>('dark');
-  const [noteLabelMode, setNoteLabelMode] = useState<TabNoteLabelMode>('note');
+  const [studioFxPreset, setStudioFxPresetState] = useState<StudioFxPreset>(
+    () => initialPrefs.studioFxPreset ?? 'studio',
+  );
+  const [tabTheme, setTabThemeState] = useState<TabTheme>(() => initialPrefs.tabTheme ?? 'dark');
+  const [noteLabelMode, setNoteLabelModeState] = useState<TabNoteLabelMode>(
+    () => initialPrefs.noteLabelMode ?? 'note',
+  );
   const [tracks, setTracks] = useState<TabTrackInfo[]>([]);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
   const [trackVolumes, setTrackVolumes] = useState<Record<number, number>>({});
   const activeTrackIndexRef = useRef(0);
   activeTrackIndexRef.current = activeTrackIndex;
-  const mixModeRef = useRef<AudioMixMode>('full');
+  const mixModeRef = useRef<AudioMixMode>(mixMode);
   const [activeSampleId, setActiveSampleId] = useState(SAMPLE_TABS[0].id);
   const [scoreTitle, setScoreTitle] = useState(SAMPLE_TABS[0].title);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [overlay, setOverlay] = useState<FretboardOverlay>(EMPTY_OVERLAY);
 
   mixModeRef.current = mixMode;
   const soundFontQualityRef = useRef<SoundFontQuality>(soundFontQuality);
@@ -199,7 +202,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     if (!container || !scrollEl) return;
 
     const base = import.meta.env.BASE_URL;
-    let appliedScale = getTabDisplayScale(window.innerWidth);
+    const initialScale = getTabDisplayScale(window.innerWidth);
+    appliedScaleRef.current = initialScale;
+    const initialResources = tabTheme === 'light' ? LIGHT_RESOURCES : DARK_RESOURCES;
     const api = new AlphaTabApi(container, {
       core: {
         fontDirectory: `${base}font/`,
@@ -207,8 +212,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       },
       display: {
         layoutMode: LayoutMode.Page,
-        scale: appliedScale,
-        resources: DARK_RESOURCES,
+        scale: initialScale,
+        resources: initialResources,
       },
       player: {
         enablePlayer: true,
@@ -338,7 +343,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         syncTrackVolumes(api);
         applyMix(api, defaultIdx, mixModeRef.current);
       }
-      setOverlay(EMPTY_OVERLAY);
       onClearVfxRef.current?.();
     });
 
@@ -360,17 +364,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
             nextBeat: beat.nextBeat,
           } as unknown as BeatInput)
         : null;
-      const { overlay: nextOverlay, stringEffects } = mapBeatToOverlay(
-        merged,
-        merged?.nextBeat,
-        'sharp',
-        0,
-        mappingOptions,
-      );
-      setOverlay(nextOverlay);
-      if (stringEffects.length > 0) {
-        onStringEffectsRef.current?.(stringEffects);
-      }
 
       if (!beat || !merged) {
         onClearVfxRef.current?.();
@@ -396,7 +389,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         mappingOptions,
       );
       if (vfxPayload.activeNotes.some((n) => n.technique === 'slide')) {
-        acousticSynth.playFretSqueak(0.45);
+        acousticSynth.playFretSqueak(0.45, attachedAudioCtxRef.current);
       }
       onBeatVfxRef.current?.(vfxPayload);
     });
@@ -405,16 +398,22 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       setFileError(err.message || 'Không đọc được file tab này.');
     });
 
-    api.tex(SAMPLE_TABS[0].alphaTex);
+    if (SAMPLE_TABS[0]?.alphaTex) {
+      api.tex(SAMPLE_TABS[0].alphaTex);
+    }
 
     let resizeTimer: number | null = null;
     const handleResize = () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
+        if (!isActiveRef.current) {
+          needsRelayoutRef.current = true;
+          return;
+        }
         const nextScale = getTabDisplayScale(window.innerWidth);
-        if (Math.abs(nextScale - appliedScale) < 0.01) return;
+        if (Math.abs(nextScale - appliedScaleRef.current) < 0.01) return;
         if (!api.score || isPlayingRef.current) return;
-        appliedScale = nextScale;
+        appliedScaleRef.current = nextScale;
         api.settings.display.scale = nextScale;
         api.updateSettings();
         api.render();
@@ -440,6 +439,34 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    if (!isActive) {
+      if (isPlayingRef.current) {
+        api.pause();
+      }
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+        pulseTimerRef.current = null;
+      }
+      setVisualBeatPulse(null);
+      onClearVfxRef.current?.();
+      return;
+    }
+
+    if (needsRelayoutRef.current && api.score && !isPlayingRef.current) {
+      needsRelayoutRef.current = false;
+      const nextScale = getTabDisplayScale(window.innerWidth);
+      if (Math.abs(nextScale - appliedScaleRef.current) >= 0.01) {
+        appliedScaleRef.current = nextScale;
+        api.settings.display.scale = nextScale;
+        api.updateSettings();
+      }
+      api.render();
+    }
+  }, [isActive]);
+
   const togglePlayPause = useCallback(() => {
     const api = apiRef.current;
     if (!api) return;
@@ -451,7 +478,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     lastTickRef.current = 0;
     setVisualBeatPulse(null);
     apiRef.current?.stop();
-    setOverlay(EMPTY_OVERLAY);
     onClearVfxRef.current?.();
   }, []);
 
@@ -517,7 +543,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       if (!track) return;
       setActiveTrackIndex(trackIdx);
       activeTrackIndexRef.current = trackIdx;
-      setOverlay(EMPTY_OVERLAY);
       onClearVfxRef.current?.();
       api.renderTracks([track]);
       applyMix(api, trackIdx, mixModeRef.current);
@@ -539,6 +564,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     (mode: AudioMixMode) => {
       setMixModeState(mode);
       mixModeRef.current = mode;
+      savePreferences({ mixMode: mode });
       if (apiRef.current) {
         applyMix(apiRef.current, activeTrackIndexRef.current, mode);
       }
@@ -620,21 +646,46 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     setStudioFxPresetState(preset);
     studioFxPresetRef.current = preset;
     studioFxRef.current?.setPreset(preset);
+    savePreferences({ studioFxPreset: preset });
   }, []);
 
-  const loadSample = useCallback((sampleId: string) => {
+  const loadSample = useCallback(async (sampleId: string) => {
     const sample = SAMPLE_TABS.find((s) => s.id === sampleId);
-    if (!sample || !apiRef.current) return;
+    const api = apiRef.current;
+    if (!sample || !api) return;
+    const reqId = ++sampleRequestIdRef.current;
     setActiveSampleId(sampleId);
     setFileError(null);
     lastTickRef.current = 0;
-    apiRef.current.stop();
-    apiRef.current.tex(sample.alphaTex);
+    api.stop();
+
+    if (sample.fileUrl) {
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}${sample.fileUrl}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buffer = await res.arrayBuffer();
+        if (sampleRequestIdRef.current !== reqId || apiRef.current !== api) return;
+        const loaded = api.load(new Uint8Array(buffer));
+        if (!loaded) {
+          setFileError(`Không thể đọc bài mẫu "${sample.title}".`);
+        }
+      } catch {
+        if (sampleRequestIdRef.current === reqId) {
+          setFileError(`Không tải được bài mẫu "${sample.title}".`);
+        }
+      }
+      return;
+    }
+
+    if (sample.alphaTex) {
+      api.tex(sample.alphaTex);
+    }
   }, []);
 
   const loadFile = useCallback(async (file: File) => {
     const api = apiRef.current;
     if (!api) return;
+    const reqId = ++sampleRequestIdRef.current;
     setFileError(null);
     const dot = file.name.lastIndexOf('.');
     const ext = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : '';
@@ -646,6 +697,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     }
     try {
       const buffer = await file.arrayBuffer();
+      if (sampleRequestIdRef.current !== reqId || apiRef.current !== api) return;
       lastTickRef.current = 0;
       api.stop();
       const loaded = api.load(new Uint8Array(buffer));
@@ -655,12 +707,15 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       }
       setActiveSampleId('custom');
     } catch {
-      setFileError('Không thể đọc file Guitar Pro này. Hãy thử file .gp, .gp5 hoặc .gpx.');
+      if (sampleRequestIdRef.current === reqId) {
+        setFileError('Không thể đọc file Guitar Pro này. Hãy thử file .gp, .gp5 hoặc .gpx.');
+      }
     }
   }, []);
 
   const setTabTheme = useCallback((theme: TabTheme) => {
     setTabThemeState(theme);
+    savePreferences({ tabTheme: theme });
     const api = apiRef.current;
     if (!api) return;
     const raw = theme === 'dark' ? DARK_RESOURCES : LIGHT_RESOURCES;
@@ -673,6 +728,11 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     r.scoreInfoColor = model.Color.fromJson(raw.scoreInfoColor)!;
     api.updateSettings();
     api.render();
+  }, []);
+
+  const setNoteLabelMode = useCallback((mode: TabNoteLabelMode) => {
+    setNoteLabelModeState(mode);
+    savePreferences({ noteLabelMode: mode });
   }, []);
 
   const activeTrack = tracks[activeTrackIndex] ?? null;
@@ -705,7 +765,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     activeSampleId,
     scoreTitle,
     fileError,
-    overlay,
     togglePlayPause,
     stop,
     setSpeed,

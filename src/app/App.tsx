@@ -31,6 +31,7 @@ interface TabStudioHudState {
 }
 
 interface TabWorkspaceProps {
+  isActive: boolean;
   onBeatVfx: (payload: TabBeatVfxPayload) => void;
   onLabelModeChange: (mode: TabNoteLabelMode) => void;
   onCapoChange: (capoFret: number) => void;
@@ -40,6 +41,7 @@ interface TabWorkspaceProps {
 }
 
 function TabWorkspace({
+  isActive,
   onBeatVfx,
   onLabelModeChange,
   onCapoChange,
@@ -48,6 +50,7 @@ function TabWorkspace({
   spaceHandlerRef,
 }: TabWorkspaceProps) {
   const tabPlayer = useTabPlayer({
+    isActive,
     onBeatVfx,
     onClearVfx,
   });
@@ -88,7 +91,10 @@ function TabWorkspace({
   }, [onCapoChange, onHudStateChange, spaceHandlerRef, tabPlayer.togglePlayPause]);
 
   return (
-    <div className="tab-workspace-pane">
+    <div
+      className={`tab-workspace-pane ${isActive ? '' : 'is-hidden'}`}
+      aria-hidden={!isActive}
+    >
       <TabTransportBar
         isReady={tabPlayer.isReady}
         isPlaying={tabPlayer.isPlaying}
@@ -140,6 +146,7 @@ function TabWorkspace({
 
 export function App() {
   const [appMode, setAppMode] = useState<AppMode>('explore');
+  const [hasOpenedTab, setHasOpenedTab] = useState(false);
   const [splitPct, setSplitPct] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth <= 768 ? 42 : 50,
   );
@@ -147,6 +154,13 @@ export function App() {
   const [tabCapoFret, setTabCapoFret] = useState(0);
   const spaceOverrideRef = useRef<(() => void) | null>(null);
   const quizReplayRef = useRef<(() => void) | null>(null);
+
+  const handleSelectAppMode = useCallback((mode: AppMode) => {
+    if (mode === 'tab') {
+      setHasOpenedTab(true);
+    }
+    setAppMode(mode);
+  }, []);
 
   const learning = useLearningState({
     isExploreActive: appMode === 'explore',
@@ -208,7 +222,7 @@ export function App() {
           quizLevel={quiz.settings.level}
           cameraPreset={learning.state.cameraPreset}
           hudHidden={learning.state.hudHidden}
-          onSelectAppMode={setAppMode}
+          onSelectAppMode={handleSelectAppMode}
           onSelectStage={learning.setStage}
           onSelectQuizLevel={quiz.setLevel}
           onSelectCamera={learning.setCameraPreset}
@@ -274,25 +288,27 @@ export function App() {
       </div>
 
       {appMode === 'tab' && (
-        <>
-          <div
-            className="split-divider"
-            onPointerDown={startDragResize}
-            role="separator"
-            aria-orientation="horizontal"
-            title="Kéo lên/xuống để chỉnh tỷ lệ Đàn 3D và Tab"
-          >
-            <span className="split-handle" />
-          </div>
-          <TabWorkspace
-            onBeatVfx={learning.triggerTabBeat}
-            onLabelModeChange={learning.setTabLabelMode}
-            onCapoChange={setTabCapoFret}
-            onClearVfx={learning.clearTabVfx}
-            onHudStateChange={setTabHudState}
-            spaceHandlerRef={spaceOverrideRef}
-          />
-        </>
+        <div
+          className="split-divider"
+          onPointerDown={startDragResize}
+          role="separator"
+          aria-orientation="horizontal"
+          title="Kéo lên/xuống để chỉnh tỷ lệ Đàn 3D và Tab"
+        >
+          <span className="split-handle" />
+        </div>
+      )}
+
+      {hasOpenedTab && (
+        <TabWorkspace
+          isActive={appMode === 'tab'}
+          onBeatVfx={learning.triggerTabBeat}
+          onLabelModeChange={learning.setTabLabelMode}
+          onCapoChange={setTabCapoFret}
+          onClearVfx={learning.clearTabVfx}
+          onHudStateChange={setTabHudState}
+          spaceHandlerRef={spaceOverrideRef}
+        />
       )}
     </main>
   );

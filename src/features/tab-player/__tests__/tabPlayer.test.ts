@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Settings, importer, midi, synth } from '@coderline/alphatab';
+import { readPreferences, savePreferences } from '@/shared';
 import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
 import {
   mapBeatToOverlay,
@@ -88,16 +89,21 @@ describe('beatToOverlay mapping', () => {
     expect(stringEffects[3].muted).toBe(true);
   });
 
-  it('parses all 4 built-in sample tabs cleanly via AlphaTexImporter', () => {
-    expect(SAMPLE_TABS).toHaveLength(4);
+  it('parses all built-in sample tabs cleanly (alphaTex or fileUrl)', () => {
+    expect(SAMPLE_TABS).toHaveLength(5);
     for (const tab of SAMPLE_TABS) {
-      const imp = new importer.AlphaTexImporter();
-      imp.initFromString(tab.alphaTex, new Settings());
-      const score = imp.readScore();
-      expect(score.tracks.length).toBeGreaterThanOrEqual(1);
-      expect(score.tracks[0].staves[0].bars.length).toBeGreaterThanOrEqual(2);
-      if (tab.id === 'multi-track-demo') {
-        expect(score.tracks.length).toBe(3);
+      expect(Boolean(tab.alphaTex || tab.fileUrl)).toBe(true);
+      if (tab.alphaTex) {
+        const imp = new importer.AlphaTexImporter();
+        imp.initFromString(tab.alphaTex, new Settings());
+        const score = imp.readScore();
+        expect(score.tracks.length).toBeGreaterThanOrEqual(1);
+        expect(score.tracks[0].staves[0].bars.length).toBeGreaterThanOrEqual(2);
+        if (tab.id === 'multi-track-demo') {
+          expect(score.tracks.length).toBe(3);
+        }
+      } else if (tab.fileUrl) {
+        expect(tab.fileUrl).toMatch(/\.gp4$/);
       }
     }
   });
@@ -247,8 +253,8 @@ describe('multi-track AlphaSynth channel volume restoration', () => {
       return mf;
     };
 
-    const singleTrackScore = loadTex(SAMPLE_TABS[0].alphaTex);
-    const multiTrackScore = loadTex(SAMPLE_TABS[3].alphaTex); // 3 tracks: ch 0/1, 2/3, 4/5
+    const singleTrackScore = loadTex(SAMPLE_TABS[0].alphaTex!);
+    const multiTrackScore = loadTex(SAMPLE_TABS[3].alphaTex!); // 3 tracks: ch 0/1, 2/3, 4/5
 
     const mkEvent = () => {
       const listeners: Array<(...args: unknown[]) => void> = [];
@@ -546,6 +552,57 @@ describe('midiHumanizer True Sample Legato & Micro-Strum', () => {
           expect(n.tick).toBeGreaterThan(onTick);
           active.delete(`${n.channel}:${n.noteKey}`);
         }
+      }
+    }
+  });
+});
+
+describe('preferencesStorage', () => {
+  it('safely reads/saves preferences, merges patches, and ignores corrupt JSON or invalid values', () => {
+    // Safe fallback when window is absent (SSR / Node)
+    expect(readPreferences()).toEqual({});
+
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+      },
+    };
+
+    try {
+      expect(readPreferences()).toEqual({});
+
+      savePreferences({ cameraPreset: 'studio', tabTheme: 'light' });
+      expect(readPreferences()).toEqual({ cameraPreset: 'studio', tabTheme: 'light' });
+
+      // Partial patch merges with existing values
+      savePreferences({ mixMode: 'backing', studioFxPreset: 'live' });
+      expect(readPreferences()).toEqual({
+        cameraPreset: 'studio',
+        tabTheme: 'light',
+        mixMode: 'backing',
+        studioFxPreset: 'live',
+      });
+
+      // Corrupt JSON returns empty object safely
+      store.set('fretcraft-3d:prefs:v1', '{not-valid-json');
+      expect(readPreferences()).toEqual({});
+
+      // Invalid values are stripped
+      store.set(
+        'fretcraft-3d:prefs:v1',
+        JSON.stringify({ cameraPreset: 'invalid', tabTheme: 'dark', mixMode: 'solo' }),
+      );
+      expect(readPreferences()).toEqual({ tabTheme: 'dark', mixMode: 'solo' });
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
       }
     }
   });

@@ -41,8 +41,9 @@ class AcousticSynthEngine {
   private scheduledTimers: number[] = [];
   private roundRobinCounter = 0;
   private squeakBuffer: AudioBuffer | null = null;
+  private externalSqueakBuffers = new WeakMap<AudioContext, AudioBuffer>();
 
-  private ensureContext(): AudioContext | null {
+  private ensureContext(preloadSamples: boolean = true): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
@@ -55,7 +56,7 @@ class AcousticSynthEngine {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    if (!this.samplesPreloading) {
+    if (preloadSamples && !this.samplesPreloading) {
       this.samplesPreloading = true;
       void this.preloadAnchorSamples(this.ctx);
     }
@@ -351,24 +352,43 @@ class AcousticSynthEngine {
     };
   }
 
-  public playFretSqueak(intensity: number = 0.45): void {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.dryBus) return;
+  private createSqueakBuffer(ctx: AudioContext): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * 0.065);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((Math.PI * i) / len);
+      ch[i] = (Math.random() * 2 - 1) * env;
+    }
+    return buf;
+  }
 
-    if (!this.squeakBuffer) {
-      const len = Math.floor(ctx.sampleRate * 0.065);
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const ch = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        const env = Math.sin((Math.PI * i) / len);
-        ch[i] = (Math.random() * 2 - 1) * env;
+  public playFretSqueak(intensity: number = 0.45, externalCtx?: AudioContext | null): void {
+    const useExternal = Boolean(externalCtx && externalCtx.state !== 'closed');
+    const ctx = useExternal ? externalCtx! : this.ensureContext(false);
+    if (!ctx) return;
+
+    const destination: AudioNode | null = useExternal ? ctx.destination : this.dryBus;
+    if (!destination) return;
+
+    let buffer: AudioBuffer;
+    if (useExternal) {
+      let cached = this.externalSqueakBuffers.get(ctx);
+      if (!cached) {
+        cached = this.createSqueakBuffer(ctx);
+        this.externalSqueakBuffers.set(ctx, cached);
       }
-      this.squeakBuffer = buf;
+      buffer = cached;
+    } else {
+      if (!this.squeakBuffer) {
+        this.squeakBuffer = this.createSqueakBuffer(ctx);
+      }
+      buffer = this.squeakBuffer;
     }
 
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
-    src.buffer = this.squeakBuffer;
+    src.buffer = buffer;
 
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
@@ -381,7 +401,7 @@ class AcousticSynthEngine {
 
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.dryBus);
+    g.connect(destination);
     src.start(now);
   }
 

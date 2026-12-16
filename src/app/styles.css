@@ -666,6 +666,10 @@ button:focus-visible {
   background: #161310;
 }
 
+.tab-workspace-pane.is-hidden {
+  display: none;
+}
+
 .tab-transport-bar {
   display: flex;
   flex-wrap: wrap;

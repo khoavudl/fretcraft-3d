@@ -20,5 +20,6 @@ export interface SampleTab {
   id: string;
   title: string;
   subtitle: string;
-  alphaTex: string;
+  alphaTex?: string;
+  fileUrl?: string;
 }
