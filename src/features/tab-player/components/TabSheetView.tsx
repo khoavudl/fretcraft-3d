@@ -1,5 +1,6 @@
 import { useState, type RefObject } from 'react';
-import { Upload } from 'lucide-react';
+import { Upload, X } from 'lucide-react';
+import type { AbLoopPoint } from '../hooks/useTabPlayer';
 import type { TabLayoutMode, TabTheme } from '../types';
 
 interface TabSheetViewProps {
@@ -8,6 +9,8 @@ interface TabSheetViewProps {
   tabTheme: TabTheme;
   tabLayoutMode: TabLayoutMode;
   fileError: string | null;
+  pendingLoopA?: AbLoopPoint | null;
+  onCancelPendingA?: () => void;
   onFileDrop: (file: File) => void;
 }
 
@@ -17,6 +20,8 @@ export function TabSheetView({
   tabTheme,
   tabLayoutMode,
   fileError,
+  pendingLoopA,
+  onCancelPendingA,
   onFileDrop,
 }: TabSheetViewProps) {
   const [isDragging, setIsDragging] = useState(false);
@@ -39,6 +44,22 @@ export function TabSheetView({
       }}
     >
       {fileError && <div className="tab-error-banner">{fileError}</div>}
+
+      {pendingLoopA && (
+        <div className="ab-pending-pill" role="status" aria-live="polite">
+          <span>
+            Điểm A: <strong>Ô {pendingLoopA.barNumber ?? '?'}</strong> · Chạm đúp để đặt B
+          </span>
+          <button
+            type="button"
+            className="ab-pending-close"
+            onClick={onCancelPendingA}
+            aria-label="Hủy điểm A"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       <div ref={scrollRef} className="tab-scroll-viewport">
         <div ref={sheetRef} className="alphatab-surface" />

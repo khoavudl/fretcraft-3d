@@ -13,7 +13,11 @@ import {
   parseChordName,
   resolveBeatChord,
 } from '../utils/chordDetector';
-import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
+import {
+  buildAbPlaybackRange,
+  computeNextTrainerSpeed,
+  resolveKeyRootPc,
+} from '../utils/speedTrainer';
 import { SAMPLE_TABS } from '../data/sampleTabs';
 import { buildRoomImpulseData } from '../services/studioFxChain';
 import {
@@ -306,6 +310,25 @@ describe('speedTrainer & resolveKeyRootPc', () => {
     expect(resolveKeyRootPc(1, 1)).toBe(4); // E Minor
     expect(resolveKeyRootPc(-1, 0)).toBe(5); // F Major
     expect(resolveKeyRootPc(-1, 1)).toBe(2); // D Minor
+  });
+
+  it('builds normalized A-B playback ranges from two tick points', () => {
+    expect(buildAbPlaybackRange(1920, 5760)).toEqual({
+      startTick: 1920,
+      endTick: 5760,
+    });
+    expect(buildAbPlaybackRange(5760, 1920)).toEqual({
+      startTick: 1920,
+      endTick: 5760,
+    });
+    expect(buildAbPlaybackRange(960, 1000, 480)).toEqual({
+      startTick: 960,
+      endTick: 1440,
+    });
+    expect(buildAbPlaybackRange(-200, 100, 480)).toEqual({
+      startTick: 0,
+      endTick: 480,
+    });
   });
 });
 

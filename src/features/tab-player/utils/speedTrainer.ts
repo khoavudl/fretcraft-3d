@@ -25,3 +25,22 @@ export function resolveKeyRootPc(
   }
   return majorPc as PitchClass;
 }
+
+/**
+ * Normalizes two tick anchors (A, B) into a valid AlphaTab playback range,
+ * swapping if B < A and enforcing at least `minSpanTicks`.
+ */
+export function buildAbPlaybackRange(
+  tickA: number,
+  tickB: number,
+  minSpanTicks: number = 480,
+): { startTick: number; endTick: number } {
+  const safeA = Math.max(0, Math.round(tickA));
+  const safeB = Math.max(0, Math.round(tickB));
+  const startTick = Math.min(safeA, safeB);
+  const rawEnd = Math.max(safeA, safeB);
+  return {
+    startTick,
+    endTick: Math.max(startTick + Math.max(1, minSpanTicks), rawEnd),
+  };
+}

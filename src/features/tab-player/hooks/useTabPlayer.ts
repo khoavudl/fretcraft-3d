@@ -32,7 +32,11 @@ import {
   resolveBeatChord,
 } from '../utils/chordDetector';
 import { humanizeMidiFile } from '../utils/midiHumanizer';
-import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
+import {
+  buildAbPlaybackRange,
+  computeNextTrainerSpeed,
+  resolveKeyRootPc,
+} from '../utils/speedTrainer';
 import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
 
 const DARK_RESOURCES = {
@@ -79,6 +83,11 @@ function getTabDisplayScale(width: number): number {
   return 0.92;
 }
 
+export interface AbLoopPoint {
+  tick: number;
+  barNumber: number | null;
+}
+
 export interface VisualBeatPulse {
   beat: number;
   total: number;
@@ -119,6 +128,10 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [speed, setSpeedState] = useState(1);
   const [isLooping, setIsLooping] = useState(false);
   const [hasRange, setHasRange] = useState(false);
+  const [pendingLoopA, setPendingLoopA] = useState<AbLoopPoint | null>(null);
+  const pendingLoopARef = useRef<AbLoopPoint | null>(null);
+  pendingLoopARef.current = pendingLoopA;
+  const lastBeatTapRef = useRef<{ tick: number; timeMs: number } | null>(null);
   const [countIn, setCountIn] = useState(false);
   const [metronome, setMetronome] = useState(false);
   const [trainerEnabled, setTrainerEnabled] = useState(false);
@@ -285,7 +298,46 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     });
 
     api.playbackRangeChanged.on((args) => {
-      setHasRange(args.playbackRange !== null);
+      const active = args.playbackRange !== null;
+      setHasRange(active);
+      if (active) {
+        setPendingLoopA(null);
+      }
+    });
+
+    api.beatMouseDown.on((beat) => {
+      const startTick = beat.absolutePlaybackStart ?? 0;
+      const dur = beat.playbackDuration || 480;
+      const endTick = startTick + dur;
+      const barNumber = (beat.voice?.bar?.index ?? 0) + 1;
+      const now = performance.now();
+      const prevTap = lastBeatTapRef.current;
+
+      if (prevTap && now - prevTap.timeMs <= 380 && Math.abs(prevTap.tick - startTick) <= 480) {
+        lastBeatTapRef.current = null;
+        const curA = pendingLoopARef.current;
+        if (!curA) {
+          if (api.playbackRange) {
+            api.playbackRange = null;
+          }
+          setPendingLoopA({ tick: startTick, barNumber });
+        } else {
+          const { startTick: rangeStart, endTick: rangeEnd } = buildAbPlaybackRange(
+            curA.tick,
+            endTick,
+          );
+          const range = new synth.PlaybackRange();
+          range.startTick = rangeStart;
+          range.endTick = rangeEnd;
+          api.playbackRange = range;
+          api.isLooping = true;
+          setIsLooping(true);
+          setHasRange(true);
+          setPendingLoopA(null);
+        }
+      } else {
+        lastBeatTapRef.current = { tick: startTick, timeMs: now };
+      }
     });
 
     api.playerPositionChanged.on((args) => {
@@ -327,6 +379,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       setFileError(null);
       setScoreTitle(score.title || 'Guitar Pro Tab');
       lastTickRef.current = 0;
+      lastBeatTapRef.current = null;
+      setPendingLoopA(null);
       const barChords = detectScoreBarChords(score);
       barChordsRef.current = barChords;
       setCurrentChord(barChords.get(0) ?? null);
@@ -546,6 +600,8 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       apiRef.current.playbackRange = null;
     }
     setHasRange(false);
+    setPendingLoopA(null);
+    lastBeatTapRef.current = null;
   }, []);
 
   const toggleCountIn = useCallback(() => {
@@ -790,6 +846,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     speed,
     isLooping,
     hasRange,
+    pendingLoopA,
     countIn,
     metronome,
     trainerEnabled,

@@ -1,4 +1,4 @@
-export { useTabPlayer, type VisualBeatPulse } from './hooks/useTabPlayer';
+export { useTabPlayer, type AbLoopPoint, type VisualBeatPulse } from './hooks/useTabPlayer';
 export { TabTransportBar } from './components/TabTransportBar';
 export { TabSheetView } from './components/TabSheetView';
 export { CountInOverlay } from './components/CountInOverlay';

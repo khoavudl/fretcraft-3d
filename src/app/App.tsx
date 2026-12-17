@@ -161,6 +161,8 @@ function TabWorkspace({
         tabTheme={tabPlayer.tabTheme}
         tabLayoutMode={tabPlayer.tabLayoutMode}
         fileError={tabPlayer.fileError}
+        pendingLoopA={tabPlayer.pendingLoopA}
+        onCancelPendingA={tabPlayer.clearPlaybackRange}
         onFileDrop={tabPlayer.loadFile}
       />
     </div>
