@@ -1,3 +1,5 @@
+export type { TabLayoutMode, TabLookaheadMode } from '@/shared';
+
 export type AudioMixMode = 'full' | 'solo' | 'backing';
 
 export type SoundFontQuality = 'lite' | 'hq';

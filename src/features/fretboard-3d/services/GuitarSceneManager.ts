@@ -42,6 +42,7 @@ const CAMERA_POSES: Record<CameraPreset, CameraPose> = {
 export interface SceneCallbacks {
   onFretClick: (stringIndex: number, fret: number) => void;
   onFretHover?: (info: { stringIndex: number; fret: number } | null) => void;
+  onFollowHandAutoPause?: () => void;
 }
 
 export class GuitarSceneManager {
@@ -70,7 +71,10 @@ export class GuitarSceneManager {
   private displacedStrings = new Set<number>();
   private disposed = false;
   private currentPreset: CameraPreset = 'pov';
-  private lastAspectPortrait = false;
+  private lastAspect = 1.6;
+  private followHandEnabled = false;
+  private followAnchorX: number | null = null;
+  private lastBeatCenterX: number | null = null;
   private activePointers = new Set<number>();
   private hadMultiTouch = false;
   private sceneFog: THREE.FogExp2;
@@ -142,7 +146,7 @@ export class GuitarSceneManager {
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
     this.syncViewportCameraLimits(width, height);
-    this.lastAspectPortrait = width / Math.max(height, 1) < 1;
+    this.lastAspect = width / Math.max(height, 1);
 
     this.bindEvents();
     this.requestRender();
@@ -150,16 +154,17 @@ export class GuitarSceneManager {
 
   private computeAspectScale(width: number, height: number): number {
     const aspect = width / Math.max(height, 1);
-    if (aspect >= 1.15) return 1;
-    return Math.min(2.05, Math.pow(1.15 / Math.max(aspect, 0.42), 0.72));
+    if (aspect >= 1.45) return 1;
+    return Math.min(2.45, Math.max(1, 1.32 / Math.max(aspect, 0.42)));
   }
 
   private getAdaptedPose(preset: CameraPreset): CameraPose {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    const aspect = width / Math.max(height, 1);
     const scale = this.computeAspectScale(width, height);
     const base = CAMERA_POSES[preset];
-    if (scale <= 1.01) {
+    if (scale <= 1.01 && aspect >= 1.35) {
       return {
         position: base.position.clone(),
         target: base.target.clone(),
@@ -167,10 +172,28 @@ export class GuitarSceneManager {
     }
 
     const target = base.target.clone();
-    if (width / Math.max(height, 1) < 1) {
-      target.x -= 0.35 * (scale - 1);
+    if (aspect < 1.35) {
+      const t = Math.min(1, (1.35 - aspect) / 0.65);
+      target.x = base.target.x - 0.46 * t;
     }
     const offset = base.position.clone().sub(base.target).multiplyScalar(scale);
+    return {
+      position: target.clone().add(offset),
+      target,
+    };
+  }
+
+  private getFollowPose(focusX: number): CameraPose {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    const aspect = width / Math.max(height, 1);
+    const base = this.getAdaptedPose(this.currentPreset);
+    const zoomScale = aspect >= 1.45 ? 0.72 : 0.88;
+    const minX = fretX(0) + 0.45;
+    const maxX = fretX(18) - 0.15;
+    const clampedX = Math.max(minX, Math.min(maxX, focusX));
+    const offset = base.position.clone().sub(base.target).multiplyScalar(zoomScale);
+    const target = new THREE.Vector3(clampedX, base.target.y, base.target.z);
     return {
       position: target.clone().add(offset),
       target,
@@ -252,13 +275,22 @@ export class GuitarSceneManager {
     this.animFrameId = requestAnimationFrame(this.animate);
   }
 
+  private pauseFollowOnUserInput(): void {
+    if (!this.followHandEnabled) return;
+    this.followHandEnabled = false;
+    this.followAnchorX = null;
+    this.callbacks.onFollowHandAutoPause?.();
+  }
+
   private handleControlsStart = (): void => {
     this.transitionTarget = null;
+    this.pauseFollowOnUserInput();
     this.requestRender();
   };
 
   private handleWheel = (): void => {
     this.transitionTarget = null;
+    this.pauseFollowOnUserInput();
     this.requestRender();
   };
 
@@ -369,13 +401,35 @@ export class GuitarSceneManager {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     this.syncViewportCameraLimits(width, height);
-    const isPortrait = width / Math.max(height, 1) < 1;
-    if (isPortrait !== this.lastAspectPortrait) {
-      this.lastAspectPortrait = isPortrait;
-      this.transitionTarget = this.getAdaptedPose(this.currentPreset);
+    const aspect = width / Math.max(height, 1);
+    if (Math.abs(aspect - this.lastAspect) > 0.12) {
+      this.lastAspect = aspect;
+      const focus = this.followAnchorX ?? this.lastBeatCenterX;
+      this.transitionTarget =
+        this.followHandEnabled && focus !== null
+          ? this.getFollowPose(focus)
+          : this.getAdaptedPose(this.currentPreset);
     }
     this.requestRender();
   };
+
+  public setFollowHand(enabled: boolean): void {
+    if (this.followHandEnabled === enabled) return;
+    this.followHandEnabled = enabled;
+    if (!enabled) {
+      this.followAnchorX = null;
+      this.transitionTarget = this.getAdaptedPose(this.currentPreset);
+      this.requestRender();
+      return;
+    }
+
+    this.followAnchorX = null;
+    if (this.lastBeatCenterX !== null) {
+      this.followAnchorX = this.lastBeatCenterX;
+      this.transitionTarget = this.getFollowPose(this.lastBeatCenterX);
+      this.requestRender();
+    }
+  }
 
   public setCameraPreset(preset: CameraPreset): void {
     this.currentPreset = preset;
@@ -400,7 +454,11 @@ export class GuitarSceneManager {
         TWO: THREE.TOUCH.DOLLY_PAN,
       };
     }
-    this.transitionTarget = this.getAdaptedPose(preset);
+    const focus = this.followAnchorX ?? this.lastBeatCenterX;
+    this.transitionTarget =
+      this.followHandEnabled && focus !== null
+        ? this.getFollowPose(focus)
+        : this.getAdaptedPose(preset);
     this.requestRender();
   }
 
@@ -418,6 +476,29 @@ export class GuitarSceneManager {
 
   public triggerTabBeat(payload: TabBeatVfxPayload): void {
     this.tabVfx.triggerBeat(payload, this.rig.strings);
+
+    let sumX = 0;
+    let totalWeight = 0;
+    for (const n of payload.activeNotes) {
+      sumX += fretCellCenterX(n.fret) * 2;
+      totalWeight += 2;
+    }
+    for (const u of payload.upcomingNotes) {
+      sumX += fretCellCenterX(u.fret);
+      totalWeight += 1;
+    }
+    if (totalWeight > 0) {
+      const centerX = sumX / totalWeight;
+      this.lastBeatCenterX = centerX;
+      if (
+        this.followHandEnabled &&
+        (this.followAnchorX === null || Math.abs(centerX - this.followAnchorX) > 0.58)
+      ) {
+        this.followAnchorX = centerX;
+        this.transitionTarget = this.getFollowPose(centerX);
+      }
+    }
+
     this.requestRender();
   }
 
@@ -427,6 +508,7 @@ export class GuitarSceneManager {
   }
 
   public clearTabVfx(): void {
+    this.followAnchorX = null;
     this.tabVfx.clear(this.rig.strings);
     this.requestRender();
   }
@@ -550,7 +632,8 @@ export class GuitarSceneManager {
     this.needsRender = false;
 
     if (this.transitionTarget) {
-      const alpha = 1 - Math.exp(-dt * 6.5);
+      const lerpRate = this.followHandEnabled ? 4.2 : 6.5;
+      const alpha = 1 - Math.exp(-dt * lerpRate);
       this.camera.position.lerp(this.transitionTarget.position, alpha);
       this.controls.target.lerp(this.transitionTarget.target, alpha);
       if (

@@ -121,6 +121,10 @@ export interface LearningState {
 
 export type TabNoteLabelMode = 'note' | 'fret';
 
+export type TabLookaheadMode = 'single' | 'phrase';
+
+export type TabLayoutMode = 'page' | 'strip';
+
 export interface BendPointNorm {
   t: number;
   semitones: number;
@@ -147,6 +151,7 @@ export interface UpcomingTabNote {
   stringIndex: number;
   fret: number;
   noteName: string;
+  stepIndex?: number;
 }
 
 export interface TabBeatVfxPayload {

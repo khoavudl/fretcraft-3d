@@ -3,6 +3,7 @@ import {
   AlphaTabApi,
   LayoutMode,
   ScrollMode,
+  StaveProfile,
   midi,
   model,
   synth,
@@ -12,6 +13,8 @@ import {
   readPreferences,
   savePreferences,
   type TabBeatVfxPayload,
+  type TabLayoutMode,
+  type TabLookaheadMode,
   type TabNoteLabelMode,
 } from '@/shared';
 import { SAMPLE_TABS } from '../data/sampleTabs';
@@ -19,11 +22,15 @@ import { attachStudioFx, type StudioFxController } from '../services/studioFxCha
 import type {
   AudioMixMode,
   SoundFontQuality,
-  StudioFxPreset,
   TabTheme,
   TabTrackInfo,
 } from '../types';
 import { type BeatInput, mapBeatToVfxPayload } from '../utils/beatToOverlay';
+import {
+  type DetectedChord,
+  detectScoreBarChords,
+  resolveBeatChord,
+} from '../utils/chordDetector';
 import { humanizeMidiFile } from '../utils/midiHumanizer';
 import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
 import { formatTuning, pickDefaultGuitarTrack } from '../utils/trackSelector';
@@ -119,15 +126,24 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [trainerLap, setTrainerLap] = useState(1);
   const [visualBeatPulse, setVisualBeatPulse] = useState<VisualBeatPulse | null>(null);
   const [mixMode, setMixModeState] = useState<AudioMixMode>(() => initialPrefs.mixMode ?? 'full');
-  const [soundFontQuality, setSoundFontQualityState] = useState<SoundFontQuality>('lite');
+  const [soundFontQuality, setSoundFontQualityState] = useState<SoundFontQuality>('hq');
   const [soundFontProgress, setSoundFontProgress] = useState<number | null>(null);
-  const [studioFxPreset, setStudioFxPresetState] = useState<StudioFxPreset>(
-    () => initialPrefs.studioFxPreset ?? 'studio',
-  );
   const [tabTheme, setTabThemeState] = useState<TabTheme>(() => initialPrefs.tabTheme ?? 'dark');
   const [noteLabelMode, setNoteLabelModeState] = useState<TabNoteLabelMode>(
     () => initialPrefs.noteLabelMode ?? 'note',
   );
+  const [tabLayoutMode, setTabLayoutModeState] = useState<TabLayoutMode>(
+    () => initialPrefs.tabLayoutMode ?? 'page',
+  );
+  const [lookaheadMode, setLookaheadModeState] = useState<TabLookaheadMode>(
+    () => initialPrefs.lookaheadMode ?? 'phrase',
+  );
+  const [currentChord, setCurrentChord] = useState<DetectedChord | null>(null);
+  const barChordsRef = useRef<Map<number, DetectedChord>>(new Map());
+  const lookaheadModeRef = useRef<TabLookaheadMode>(lookaheadMode);
+  lookaheadModeRef.current = lookaheadMode;
+  const tabLayoutModeRef = useRef<TabLayoutMode>(tabLayoutMode);
+  tabLayoutModeRef.current = tabLayoutMode;
   const [tracks, setTracks] = useState<TabTrackInfo[]>([]);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
   const [trackVolumes, setTrackVolumes] = useState<Record<number, number>>({});
@@ -144,8 +160,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const soundFontLoadingRef = useRef(false);
   const studioFxRef = useRef<StudioFxController | null>(null);
   const attachedAudioCtxRef = useRef<AudioContext | null>(null);
-  const studioFxPresetRef = useRef<StudioFxPreset>(studioFxPreset);
-  studioFxPresetRef.current = studioFxPreset;
   const trainerEnabledRef = useRef(trainerEnabled);
   trainerEnabledRef.current = trainerEnabled;
   const speedRef = useRef(speed);
@@ -192,7 +206,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     if (!ctx || ctx === attachedAudioCtxRef.current) return;
 
     studioFxRef.current?.dispose();
-    studioFxRef.current = attachStudioFx(ctx, studioFxPresetRef.current);
+    studioFxRef.current = attachStudioFx(ctx, 'live');
     attachedAudioCtxRef.current = ctx;
   }, []);
 
@@ -205,13 +219,15 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     const initialScale = getTabDisplayScale(window.innerWidth);
     appliedScaleRef.current = initialScale;
     const initialResources = tabTheme === 'light' ? LIGHT_RESOURCES : DARK_RESOURCES;
+    const initialLayout = tabLayoutModeRef.current;
     const api = new AlphaTabApi(container, {
       core: {
         fontDirectory: `${base}font/`,
         useWorkers: true,
       },
       display: {
-        layoutMode: LayoutMode.Page,
+        layoutMode: initialLayout === 'strip' ? LayoutMode.Horizontal : LayoutMode.Page,
+        staveProfile: initialLayout === 'strip' ? StaveProfile.Tab : StaveProfile.Default,
         scale: initialScale,
         resources: initialResources,
       },
@@ -219,9 +235,10 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
         enablePlayer: true,
         enableCursor: true,
         enableUserInteraction: true,
-        soundFont: `${base}soundfont/sonivox.sf2`,
+        soundFont: `${base}soundfont/MuseScore_General.sf3`,
         scrollElement: scrollEl,
         scrollMode: ScrollMode.Continuous,
+        scrollOffsetX: initialLayout === 'strip' ? -120 : 0,
         scrollOffsetY: -65,
         scrollSpeed: 300,
         slide: {
@@ -310,6 +327,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       setFileError(null);
       setScoreTitle(score.title || 'Guitar Pro Tab');
       lastTickRef.current = 0;
+      const barChords = detectScoreBarChords(score);
+      barChordsRef.current = barChords;
+      setCurrentChord(barChords.get(0) ?? null);
       const parsedTracks: TabTrackInfo[] = score.tracks.map((t, idx) => {
         const mainStaff = t.staves[0];
         const tuning = mainStaff?.tuning ?? [];
@@ -357,6 +377,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       const mappingOptions = {
         capo: staff?.capo ?? 0,
         tuningHighToLow: staff?.tuning,
+        lookaheadBeats: lookaheadModeRef.current === 'phrase' ? 5 : 1,
       };
       const merged: BeatInput | null = beat
         ? ({
@@ -391,6 +412,13 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       if (vfxPayload.activeNotes.some((n) => n.technique === 'slide')) {
         acousticSynth.playFretSqueak(0.45, attachedAudioCtxRef.current);
       }
+      const nextChord = resolveBeatChord(beat, barChordsRef.current);
+      setCurrentChord((prev) => {
+        if (prev?.name === nextChord?.name && prev?.source === nextChord?.source) {
+          return prev;
+        }
+        return nextChord;
+      });
       onBeatVfxRef.current?.(vfxPayload);
     });
 
@@ -477,6 +505,7 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const stop = useCallback(() => {
     lastTickRef.current = 0;
     setVisualBeatPulse(null);
+    setCurrentChord(barChordsRef.current.get(0) ?? null);
     apiRef.current?.stop();
     onClearVfxRef.current?.();
   }, []);
@@ -642,13 +671,6 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     }
   }, []);
 
-  const setStudioFxPreset = useCallback((preset: StudioFxPreset) => {
-    setStudioFxPresetState(preset);
-    studioFxPresetRef.current = preset;
-    studioFxRef.current?.setPreset(preset);
-    savePreferences({ studioFxPreset: preset });
-  }, []);
-
   const loadSample = useCallback(async (sampleId: string) => {
     const sample = SAMPLE_TABS.find((s) => s.id === sampleId);
     const api = apiRef.current;
@@ -735,6 +757,29 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     savePreferences({ noteLabelMode: mode });
   }, []);
 
+  const setTabLayoutMode = useCallback((mode: TabLayoutMode) => {
+    setTabLayoutModeState(mode);
+    tabLayoutModeRef.current = mode;
+    savePreferences({ tabLayoutMode: mode });
+    const api = apiRef.current;
+    if (!api) return;
+    api.settings.display.layoutMode =
+      mode === 'strip' ? LayoutMode.Horizontal : LayoutMode.Page;
+    api.settings.display.staveProfile =
+      mode === 'strip' ? StaveProfile.Tab : StaveProfile.Default;
+    api.settings.player.scrollOffsetX = mode === 'strip' ? -120 : 0;
+    api.updateSettings();
+    if (api.score) {
+      api.render();
+    }
+  }, []);
+
+  const setLookaheadMode = useCallback((mode: TabLookaheadMode) => {
+    setLookaheadModeState(mode);
+    lookaheadModeRef.current = mode;
+    savePreferences({ lookaheadMode: mode });
+  }, []);
+
   const activeTrack = tracks[activeTrackIndex] ?? null;
 
   return {
@@ -754,9 +799,11 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     mixMode,
     soundFontQuality,
     soundFontProgress,
-    studioFxPreset,
     tabTheme,
     noteLabelMode,
+    tabLayoutMode,
+    lookaheadMode,
+    currentChord,
     tracks,
     activeTrackIndex,
     activeTrack,
@@ -776,10 +823,11 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     selectTrack,
     setMixMode,
     setSoundFontQuality,
-    setStudioFxPreset,
     loadSample,
     loadFile,
     setTabTheme,
     setNoteLabelMode,
+    setTabLayoutMode,
+    setLookaheadMode,
   };
 }

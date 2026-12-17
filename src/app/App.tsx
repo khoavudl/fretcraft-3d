@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Focus } from 'lucide-react';
 import { FretboardCanvas } from '@/features/fretboard-3d';
 import {
   ControlDock,
@@ -8,12 +9,20 @@ import {
 import { QuizDock, usePracticeQuiz } from '@/features/practice-quiz';
 import {
   CountInOverlay,
+  LiveChordCard,
   TabSheetView,
   TabTransportBar,
   useTabPlayer,
+  type DetectedChord,
   type VisualBeatPulse,
 } from '@/features/tab-player';
-import type { AppMode, FretboardOverlay, TabBeatVfxPayload, TabNoteLabelMode } from '@/shared';
+import type {
+  AppMode,
+  FretboardOverlay,
+  TabBeatVfxPayload,
+  TabLayoutMode,
+  TabNoteLabelMode,
+} from '@/shared';
 
 const EMPTY_TAB_OVERLAY: FretboardOverlay = {
   markers: [],
@@ -28,6 +37,7 @@ interface TabStudioHudState {
   speed: number;
   trainerTarget: number;
   trainerLap: number;
+  currentChord: DetectedChord | null;
 }
 
 interface TabWorkspaceProps {
@@ -35,6 +45,7 @@ interface TabWorkspaceProps {
   onBeatVfx: (payload: TabBeatVfxPayload) => void;
   onLabelModeChange: (mode: TabNoteLabelMode) => void;
   onCapoChange: (capoFret: number) => void;
+  onLayoutModeChange: (mode: TabLayoutMode) => void;
   onClearVfx: () => void;
   onHudStateChange: (hud: TabStudioHudState | null) => void;
   spaceHandlerRef: React.MutableRefObject<(() => void) | null>;
@@ -45,6 +56,7 @@ function TabWorkspace({
   onBeatVfx,
   onLabelModeChange,
   onCapoChange,
+  onLayoutModeChange,
   onClearVfx,
   onHudStateChange,
   spaceHandlerRef,
@@ -65,15 +77,21 @@ function TabWorkspace({
   }, [onCapoChange, activeCapo]);
 
   useEffect(() => {
+    onLayoutModeChange(tabPlayer.tabLayoutMode);
+  }, [onLayoutModeChange, tabPlayer.tabLayoutMode]);
+
+  useEffect(() => {
     onHudStateChange({
       pulse: tabPlayer.visualBeatPulse,
       trainerEnabled: tabPlayer.trainerEnabled,
       speed: tabPlayer.speed,
       trainerTarget: tabPlayer.trainerTarget,
       trainerLap: tabPlayer.trainerLap,
+      currentChord: tabPlayer.currentChord,
     });
   }, [
     onHudStateChange,
+    tabPlayer.currentChord,
     tabPlayer.speed,
     tabPlayer.trainerEnabled,
     tabPlayer.trainerLap,
@@ -92,7 +110,9 @@ function TabWorkspace({
 
   return (
     <div
-      className={`tab-workspace-pane ${isActive ? '' : 'is-hidden'}`}
+      className={`tab-workspace-pane ${isActive ? '' : 'is-hidden'} ${
+        tabPlayer.tabLayoutMode === 'strip' ? 'is-strip-workspace' : ''
+      }`}
       aria-hidden={!isActive}
     >
       <TabTransportBar
@@ -107,9 +127,10 @@ function TabWorkspace({
         mixMode={tabPlayer.mixMode}
         soundFontQuality={tabPlayer.soundFontQuality}
         soundFontProgress={tabPlayer.soundFontProgress}
-        studioFxPreset={tabPlayer.studioFxPreset}
         tabTheme={tabPlayer.tabTheme}
         noteLabelMode={tabPlayer.noteLabelMode}
+        tabLayoutMode={tabPlayer.tabLayoutMode}
+        lookaheadMode={tabPlayer.lookaheadMode}
         tracks={tabPlayer.tracks}
         activeTrackIndex={tabPlayer.activeTrackIndex}
         activeTrack={tabPlayer.activeTrack}
@@ -127,16 +148,18 @@ function TabWorkspace({
         onSelectTrack={tabPlayer.selectTrack}
         onMixModeChange={tabPlayer.setMixMode}
         onSoundFontQualityChange={tabPlayer.setSoundFontQuality}
-        onStudioFxPresetChange={tabPlayer.setStudioFxPreset}
         onSelectSample={tabPlayer.loadSample}
         onFileOpen={tabPlayer.loadFile}
         onThemeChange={tabPlayer.setTabTheme}
         onNoteLabelModeChange={tabPlayer.setNoteLabelMode}
+        onTabLayoutModeChange={tabPlayer.setTabLayoutMode}
+        onLookaheadModeChange={tabPlayer.setLookaheadMode}
       />
       <TabSheetView
         sheetRef={tabPlayer.sheetRef}
         scrollRef={tabPlayer.scrollRef}
         tabTheme={tabPlayer.tabTheme}
+        tabLayoutMode={tabPlayer.tabLayoutMode}
         fileError={tabPlayer.fileError}
         onFileDrop={tabPlayer.loadFile}
       />
@@ -147,13 +170,31 @@ function TabWorkspace({
 export function App() {
   const [appMode, setAppMode] = useState<AppMode>('explore');
   const [hasOpenedTab, setHasOpenedTab] = useState(false);
-  const [splitPct, setSplitPct] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth <= 768 ? 42 : 50,
-  );
+  const defaultSplitPct =
+    typeof window !== 'undefined' && window.innerWidth <= 768 ? 42 : 50;
+  const [splitPct, setSplitPct] = useState(defaultSplitPct);
+  const pageSplitPctRef = useRef(defaultSplitPct);
+  const lastLayoutModeRef = useRef<TabLayoutMode>('page');
   const [tabHudState, setTabHudState] = useState<TabStudioHudState | null>(null);
   const [tabCapoFret, setTabCapoFret] = useState(0);
+  const [followHand, setFollowHand] = useState(false);
   const spaceOverrideRef = useRef<(() => void) | null>(null);
   const quizReplayRef = useRef<(() => void) | null>(null);
+
+  const handleLayoutModeChange = useCallback((mode: TabLayoutMode) => {
+    if (lastLayoutModeRef.current === mode) return;
+    lastLayoutModeRef.current = mode;
+    if (mode === 'strip') {
+      const stripSplit =
+        typeof window !== 'undefined' && window.innerWidth <= 768 ? 66 : 68;
+      setSplitPct((cur) => {
+        pageSplitPctRef.current = cur;
+        return stripSplit;
+      });
+    } else {
+      setSplitPct(pageSplitPctRef.current);
+    }
+  }, []);
 
   const handleSelectAppMode = useCallback((mode: AppMode) => {
     if (mode === 'tab') {
@@ -177,7 +218,11 @@ export function App() {
     e.preventDefault();
     const onMove = (ev: PointerEvent) => {
       const pct = (ev.clientY / window.innerHeight) * 100;
-      setSplitPct(Math.max(26, Math.min(72, pct)));
+      const clamped = Math.max(26, Math.min(78, pct));
+      setSplitPct(clamped);
+      if (lastLayoutModeRef.current === 'page') {
+        pageSplitPctRef.current = clamped;
+      }
     };
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
@@ -211,8 +256,10 @@ export function App() {
           labelMode={activeLabelMode}
           cameraPreset={learning.state.cameraPreset}
           capoFret={appMode === 'tab' ? tabCapoFret : 0}
+          followHand={appMode === 'tab' && followHand}
           onFretClick={activeFretClick}
           onFretHover={appMode === 'explore' ? learning.handleFretHover : undefined}
+          onFollowHandAutoPause={() => setFollowHand(false)}
           onSceneReady={learning.handleSceneReady}
         />
 
@@ -276,14 +323,35 @@ export function App() {
             />
           </div>
         )}
-        {!learning.state.hudHidden && appMode === 'tab' && tabHudState && (
-          <CountInOverlay
-            pulse={tabHudState.pulse}
-            trainerEnabled={tabHudState.trainerEnabled}
-            speed={tabHudState.speed}
-            trainerTarget={tabHudState.trainerTarget}
-            trainerLap={tabHudState.trainerLap}
-          />
+        {!learning.state.hudHidden && appMode === 'tab' && (
+          <>
+            {tabHudState?.currentChord && (
+              <LiveChordCard chord={tabHudState.currentChord} />
+            )}
+            <button
+              type="button"
+              className={`stage-follow-btn ${followHand ? 'is-active' : ''}`}
+              onClick={() => setFollowHand((v) => !v)}
+              aria-pressed={followHand}
+              title={
+                followHand
+                  ? 'Tắt camera tự trượt theo thế tay'
+                  : 'Bật camera tự trượt mượt theo vùng ngăn đang đánh'
+              }
+            >
+              <Focus size={13} />
+              <span>Theo tay</span>
+            </button>
+            {tabHudState && (
+              <CountInOverlay
+                pulse={tabHudState.pulse}
+                trainerEnabled={tabHudState.trainerEnabled}
+                speed={tabHudState.speed}
+                trainerTarget={tabHudState.trainerTarget}
+                trainerLap={tabHudState.trainerLap}
+              />
+            )}
+          </>
         )}
       </div>
 
@@ -305,6 +373,7 @@ export function App() {
           onBeatVfx={learning.triggerTabBeat}
           onLabelModeChange={learning.setTabLabelMode}
           onCapoChange={setTabCapoFret}
+          onLayoutModeChange={handleLayoutModeChange}
           onClearVfx={learning.clearTabVfx}
           onHudStateChange={setTabHudState}
           spaceHandlerRef={spaceOverrideRef}

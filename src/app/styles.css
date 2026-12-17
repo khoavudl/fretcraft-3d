@@ -55,6 +55,11 @@ body,
   overflow: hidden;
 }
 
+.app-shell.is-split .guitar-stage-pane {
+  flex-shrink: 1;
+  min-height: 180px;
+}
+
 .fretboard-canvas-container {
   position: absolute;
   inset: 0;
@@ -241,6 +246,10 @@ button:focus-visible {
 }
 
 .seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   padding: 5px 10px;
   border-radius: 7px;
   font-size: 12.5px;
@@ -670,17 +679,23 @@ button:focus-visible {
   display: none;
 }
 
+.tab-workspace-pane.is-strip-workspace {
+  min-height: 185px;
+}
+
 .tab-transport-bar {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
-  min-height: 44px;
+  gap: 8px;
+  height: 44px;
   padding: 6px 16px;
   background: #1a1613;
   border-bottom: 1px solid var(--border-hairline);
   flex-shrink: 0;
+  z-index: 40;
 }
 
 .transport-cluster {
@@ -688,35 +703,196 @@ button:focus-visible {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.transport-files {
+  flex-shrink: 1;
 }
 
 .transport-right {
   margin-left: auto;
 }
 
-.transport-more-btn {
-  display: none;
-}
-
-.transport-extra-group {
-  display: contents;
-}
-
-.studio-select {
+.studio-select-wrap {
+  display: inline-flex;
+  align-items: center;
   height: 30px;
-  max-width: 148px;
-  padding: 0 8px;
+  max-width: 196px;
+  padding-right: 7px;
   border-radius: 8px;
   background: var(--surface-subtle);
   border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.studio-select-wrap:focus-within {
+  outline: 2px solid var(--accent-primary);
+}
+
+.studio-select {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 5px 0 9px;
+  border: none;
+  background: transparent;
   color: var(--text-primary);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
+  line-height: 28px;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  outline: none;
+}
+
+.studio-select-chevron {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.settings-mobile-only {
+  display: none !important;
+}
+
+/* Settings Popover (Desktop) & Bottom Sheet (Mobile) */
+.transport-settings-backdrop {
+  display: none;
+}
+
+.transport-settings-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 16px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: min(440px, calc(100dvh - 120px));
+  display: flex;
+  flex-direction: column;
+  z-index: 45;
+  border-radius: 14px;
+  background: var(--surface-dock);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(14px);
+  overflow: hidden;
+}
+
+.tab-workspace-pane.is-strip-workspace .transport-settings-panel {
+  top: auto;
+  bottom: calc(100% + 6px);
+  max-height: min(440px, 64dvh);
+}
+
+.transport-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.transport-settings-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.transport-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.settings-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.settings-control--grow {
+  flex: 1;
+}
+
+.settings-row--practice {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.settings-row--practice .settings-pill-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.settings-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.settings-pill-btn:hover {
+  color: var(--text-primary);
+  background: rgba(244, 236, 225, 0.09);
+}
+
+.settings-pill-btn.is-active {
+  background: rgba(217, 145, 59, 0.2);
+  border-color: rgba(217, 145, 59, 0.45);
+  color: #ffdba8;
+}
+
+.settings-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.settings-tuning-note {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 1260px) {
@@ -736,6 +912,14 @@ button:focus-visible {
   cursor: pointer;
 }
 
+.settings-speed-slider {
+  flex: 1;
+  width: auto;
+  min-width: 120px;
+  max-width: 185px;
+  margin: 0 6px;
+}
+
 .speed-readout {
   font-size: 11.5px;
   font-weight: 600;
@@ -753,6 +937,8 @@ button:focus-visible {
 
 .tab-sheet-pane {
   position: relative;
+  z-index: 1;
+  isolation: isolate;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -805,6 +991,17 @@ button:focus-visible {
 
 .alphatab-surface {
   width: 100%;
+}
+
+.tab-sheet-pane.is-strip .tab-scroll-viewport {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 16px 8px;
+}
+
+.tab-sheet-pane.is-strip .alphatab-surface {
+  width: max-content;
+  min-width: 100%;
 }
 
 .tab-drop-overlay {
@@ -902,6 +1099,86 @@ button:focus-visible {
 
 .trainer-badge strong {
   color: var(--accent-primary);
+}
+
+/* Live Chord Card + Mini Diagram inside 3D Stage */
+.live-chord-card {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(20, 17, 15, 0.9);
+  border: 1px solid rgba(232, 160, 69, 0.28);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.live-chord-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 44px;
+}
+
+.live-chord-kicker {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.live-chord-name {
+  font-size: 26px;
+  line-height: 1.08;
+  font-weight: 800;
+  color: #fff6e6;
+  letter-spacing: -0.02em;
+}
+
+.live-chord-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Subtle Floating Camera Follow Toggle on 3D Guitar Stage */
+.stage-follow-btn {
+  position: absolute;
+  bottom: 12px;
+  right: 14px;
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(20, 17, 15, 0.54);
+  border: 1px solid rgba(244, 236, 225, 0.14);
+  color: rgba(244, 236, 225, 0.66);
+  font-size: 11.5px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+  opacity: 0.74;
+  transition: opacity 0.18s ease, background-color 0.18s ease, color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.stage-follow-btn:hover {
+  opacity: 1;
+  color: var(--text-primary);
+  background: rgba(20, 17, 15, 0.82);
+}
+
+.stage-follow-btn.is-active {
+  opacity: 0.94;
+  background: rgba(217, 145, 59, 0.22);
+  border-color: rgba(232, 160, 69, 0.55);
+  color: #ffdba8;
 }
 
 /* Track picker with per-track volume */
@@ -1071,61 +1348,29 @@ button:focus-visible {
 
 @media (max-width: 860px) {
   .tab-transport-bar {
-    padding: 6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+    padding: 4px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left));
+    height: 42px;
     gap: 6px;
-    justify-content: flex-start;
   }
 
-  .transport-playback {
-    order: 1;
+  .transport-desktop-only {
+    display: none !important;
   }
 
-  .transport-files {
-    order: 2;
+  .settings-mobile-only {
+    display: inline-flex !important;
   }
 
-  .transport-right {
-    order: 3;
-    margin-left: auto;
+  .tab-transport-bar .studio-select-wrap {
+    max-width: 122px;
   }
 
-  .transport-more-btn {
-    display: inline-flex;
-  }
-
-  .tab-transport-bar:not(.is-expanded) .transport-extra,
-  .tab-transport-bar:not(.is-expanded) .transport-extra-group {
-    display: none;
-  }
-
-  .tab-transport-bar.is-expanded .transport-cluster {
-    flex-wrap: wrap;
-    flex-shrink: 1;
-    max-width: 100%;
-  }
-
-  .tab-transport-bar.is-expanded .transport-extra-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-  }
-
-  .studio-select {
+  .tab-transport-bar .track-picker-trigger {
     max-width: 118px;
-  }
-
-  .track-picker-trigger {
-    max-width: 120px;
   }
 }
 
 @media (max-width: 768px) {
-  .tab-sheet-hint {
-    display: none;
-  }
-
   .tab-scroll-viewport {
     padding: 4px max(8px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
       max(8px, env(safe-area-inset-left));
@@ -1138,6 +1383,96 @@ button:focus-visible {
     max-width: calc(100vw - 20px);
     flex-wrap: wrap;
     justify-content: center;
+  }
+
+  .live-chord-card {
+    top: 92px;
+    right: 10px;
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  .live-chord-name {
+    font-size: 20px;
+  }
+
+  .live-chord-svg {
+    width: 52px;
+    height: 62px;
+  }
+
+  .stage-follow-btn {
+    bottom: 10px;
+    right: 10px;
+    padding: 6px 11px;
+    font-size: 11.5px;
+  }
+
+  .transport-settings-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(10, 8, 7, 0.58);
+    backdrop-filter: blur(2px);
+  }
+
+  .tab-workspace-pane.is-strip-workspace .transport-settings-panel,
+  .transport-settings-panel {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 75dvh;
+    z-index: 60;
+    border-radius: 18px 18px 0 0;
+    border-bottom: none;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .transport-settings-head {
+    padding: 12px 16px;
+  }
+
+  .transport-settings-head .icon-btn.compact {
+    width: 40px;
+    height: 40px;
+  }
+
+  .transport-settings-body {
+    overflow-y: auto;
+    max-height: calc(75dvh - 64px);
+    gap: 12px;
+    padding: 14px 16px 18px;
+  }
+
+  .settings-row--practice {
+    gap: 8px;
+  }
+
+  .settings-row--practice .settings-pill-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .settings-pill-btn {
+    justify-content: center;
+    height: 38px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  .transport-settings-panel .seg-btn {
+    height: 38px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .settings-footer-row .secondary-btn.compact {
+    height: 38px;
   }
 }
 
@@ -1310,53 +1645,6 @@ button:focus-visible {
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 8px 12px;
-  }
-
-  .tab-transport-bar {
-    padding: 4px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left));
-    min-height: 38px;
-    gap: 6px;
-    justify-content: flex-start;
-  }
-
-  .transport-playback {
-    order: 1;
-  }
-
-  .transport-files {
-    order: 2;
-  }
-
-  .transport-right {
-    order: 3;
-    margin-left: auto;
-  }
-
-  .transport-more-btn {
-    display: inline-flex;
-  }
-
-  .tab-transport-bar:not(.is-expanded) .transport-extra,
-  .tab-transport-bar:not(.is-expanded) .transport-extra-group {
-    display: none;
-  }
-
-  .tab-transport-bar.is-expanded .transport-cluster {
-    flex-wrap: wrap;
-    flex-shrink: 1;
-    max-width: 100%;
-  }
-
-  .tab-transport-bar.is-expanded .transport-extra-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-  }
-
-  .tab-sheet-hint {
-    display: none;
   }
 }
 

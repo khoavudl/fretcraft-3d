@@ -7,8 +7,10 @@ export interface FretboardCanvasProps {
   labelMode: LabelMode;
   cameraPreset: CameraPreset;
   capoFret?: number;
+  followHand?: boolean;
   onFretClick: (stringIndex: number, fret: number) => void;
   onFretHover?: (info: { stringIndex: number; fret: number } | null) => void;
+  onFollowHandAutoPause?: () => void;
   onSceneReady?: (manager: GuitarSceneManager) => void;
 }
 
@@ -17,14 +19,16 @@ export function FretboardCanvas({
   labelMode,
   cameraPreset,
   capoFret = 0,
+  followHand = false,
   onFretClick,
   onFretHover,
+  onFollowHandAutoPause,
   onSceneReady,
 }: FretboardCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const managerRef = useRef<GuitarSceneManager | null>(null);
-  const callbacksRef = useRef({ onFretClick, onFretHover });
-  callbacksRef.current = { onFretClick, onFretHover };
+  const callbacksRef = useRef({ onFretClick, onFretHover, onFollowHandAutoPause });
+  callbacksRef.current = { onFretClick, onFretHover, onFollowHandAutoPause };
 
   useEffect(() => {
     const el = containerRef.current;
@@ -33,6 +37,7 @@ export function FretboardCanvas({
     const manager = new GuitarSceneManager(el, {
       onFretClick: (s, f) => callbacksRef.current.onFretClick(s, f),
       onFretHover: (info) => callbacksRef.current.onFretHover?.(info),
+      onFollowHandAutoPause: () => callbacksRef.current.onFollowHandAutoPause?.(),
     });
     managerRef.current = manager;
     onSceneReady?.(manager);
@@ -54,6 +59,10 @@ export function FretboardCanvas({
   useEffect(() => {
     managerRef.current?.setCameraPreset(cameraPreset);
   }, [cameraPreset]);
+
+  useEffect(() => {
+    managerRef.current?.setFollowHand(Boolean(followHand));
+  }, [followHand]);
 
   return <div ref={containerRef} className="fretboard-canvas-container" />;
 }

@@ -7,6 +7,12 @@ import {
   mapBeatToVfxPayload,
   type BeatInput,
 } from '../utils/beatToOverlay';
+import {
+  detectScoreBarChords,
+  getChordDiagram,
+  parseChordName,
+  resolveBeatChord,
+} from '../utils/chordDetector';
 import { computeNextTrainerSpeed, resolveKeyRootPc } from '../utils/speedTrainer';
 import { SAMPLE_TABS } from '../data/sampleTabs';
 import { buildRoomImpulseData } from '../services/studioFxChain';
@@ -147,7 +153,7 @@ describe('mapBeatToVfxPayload', () => {
     expect(payload.activeNotes[1].technique).toBe('slide');
     expect(payload.activeNotes[1].slideToFret).toBe(9);
     expect(payload.upcomingNotes).toEqual([
-      { stringIndex: 3, fret: 9, noteName: 'E' },
+      { stringIndex: 3, fret: 9, noteName: 'E', stepIndex: 1 },
     ]);
   });
 
@@ -185,7 +191,7 @@ describe('mapBeatToVfxPayload', () => {
       slideToFret: 11,
     });
     expect(payload.upcomingNotes).toEqual([
-      { stringIndex: 3, fret: 7, noteName: 'D' },
+      { stringIndex: 3, fret: 7, noteName: 'D', stepIndex: 1 },
     ]);
 
     const dropDTuning = [64, 59, 55, 50, 45, 38];
@@ -216,6 +222,73 @@ describe('mapBeatToVfxPayload', () => {
       midi: 40,
       noteName: 'E',
     });
+  });
+
+  it('collects multi-beat phrase lookahead, skips rests, and deduplicates step >= 2 cells', () => {
+    const step5: BeatInput = { notes: [{ string: 5, fret: 8 }] };
+    const step4: BeatInput = { notes: [{ string: 5, fret: 5 }], nextBeat: step5 };
+    const step3: BeatInput = { notes: [{ string: 4, fret: 5 }], nextBeat: step4 }; // duplicate of active cell (4-1=3, fret 5)
+    const restBeat: BeatInput = { notes: [], nextBeat: step3 };
+    const step2: BeatInput = { notes: [{ string: 4, fret: 7 }], nextBeat: restBeat };
+    const step1: BeatInput = { notes: [{ string: 4, fret: 7 }], nextBeat: step2 }; // overlaps step2 -> step2 skipped
+    const cur: BeatInput = { notes: [{ string: 4, fret: 5 }], nextBeat: step1 };
+
+    const phrasePayload = mapBeatToVfxPayload(cur, step1, 1, 400, 'sharp', undefined, {
+      lookaheadBeats: 5,
+    });
+    expect(phrasePayload.upcomingNotes).toEqual([
+      { stringIndex: 3, fret: 7, noteName: 'D', stepIndex: 1 },
+      { stringIndex: 4, fret: 5, noteName: 'E', stepIndex: 4 },
+      { stringIndex: 4, fret: 8, noteName: 'G', stepIndex: 5 },
+    ]);
+
+    const singlePayload = mapBeatToVfxPayload(cur, step1, 2, 400, 'sharp', undefined, {
+      lookaheadBeats: 1,
+    });
+    expect(singlePayload.upcomingNotes).toEqual([
+      { stringIndex: 3, fret: 7, noteName: 'D', stepIndex: 1 },
+    ]);
+  });
+});
+
+describe('chordDetector & mini chord diagrams', () => {
+  it('parses chord names and builds open and movable barre diagrams', () => {
+    expect(parseChordName('Am')).toEqual({ name: 'Am', rootPc: 9, quality: 'm' });
+    expect(parseChordName('F#m7')).toEqual({ name: 'F#m7', rootPc: 6, quality: 'm7' });
+    expect(parseChordName('C/G')).toEqual({ name: 'C/G', rootPc: 0, quality: '' });
+    expect(parseChordName('not-a-chord')).toBeNull();
+
+    const amDiag = getChordDiagram(9, 'm');
+    expect(amDiag.baseFret).toBe(1);
+    expect(amDiag.frets).toEqual([null, 0, 2, 2, 1, 0]);
+
+    const bmDiag = getChordDiagram(11, 'm');
+    expect(bmDiag.baseFret).toBe(1);
+    expect(bmDiag.barre).toEqual({ fret: 2, fromString: 1, toString: 5 });
+  });
+
+  it('prefers explicit alphaTab chord annotations and infers chords from bar notes as fallback', () => {
+    const settings = new Settings();
+    const imp = new importer.AlphaTexImporter();
+    imp.initFromString(
+      `\\title "Chord Detect Test"
+\\track "Guitar"
+  \\instrument 25
+  \\staff {tabs}
+  (0.5 2.4 2.3 1.2 0.1).2{ch "Am"} 0.1.4 1.2.4 | (3.6 2.5 0.4 0.3 0.2 3.1).1 |`,
+      settings,
+    );
+    const score = imp.readScore();
+    const barChords = detectScoreBarChords(score);
+
+    expect(barChords.get(0)?.name).toBe('Am');
+    expect(barChords.get(0)?.source).toBe('explicit');
+
+    expect(barChords.get(1)?.name).toBe('G');
+    expect(barChords.get(1)?.source).toBe('detected');
+
+    const bar1Beat0 = score.tracks[0].staves[0].bars[1].voices[0].beats[0];
+    expect(resolveBeatChord(bar1Beat0, barChords)?.name).toBe('G');
   });
 });
 
@@ -580,12 +653,19 @@ describe('preferencesStorage', () => {
       expect(readPreferences()).toEqual({ cameraPreset: 'studio', tabTheme: 'light' });
 
       // Partial patch merges with existing values
-      savePreferences({ mixMode: 'backing', studioFxPreset: 'live' });
+      savePreferences({
+        mixMode: 'backing',
+        studioFxPreset: 'live',
+        tabLayoutMode: 'strip',
+        lookaheadMode: 'single',
+      });
       expect(readPreferences()).toEqual({
         cameraPreset: 'studio',
         tabTheme: 'light',
         mixMode: 'backing',
         studioFxPreset: 'live',
+        tabLayoutMode: 'strip',
+        lookaheadMode: 'single',
       });
 
       // Corrupt JSON returns empty object safely
@@ -595,9 +675,19 @@ describe('preferencesStorage', () => {
       // Invalid values are stripped
       store.set(
         'fretcraft-3d:prefs:v1',
-        JSON.stringify({ cameraPreset: 'invalid', tabTheme: 'dark', mixMode: 'solo' }),
+        JSON.stringify({
+          cameraPreset: 'invalid',
+          tabTheme: 'dark',
+          mixMode: 'solo',
+          tabLayoutMode: 'bogus',
+          lookaheadMode: 'phrase',
+        }),
       );
-      expect(readPreferences()).toEqual({ tabTheme: 'dark', mixMode: 'solo' });
+      expect(readPreferences()).toEqual({
+        tabTheme: 'dark',
+        mixMode: 'solo',
+        lookaheadMode: 'phrase',
+      });
     } finally {
       if (prevWindow === undefined) {
         delete (globalThis as { window?: unknown }).window;

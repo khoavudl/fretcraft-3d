@@ -1,11 +1,12 @@
 import { useState, type RefObject } from 'react';
 import { Upload } from 'lucide-react';
-import type { TabTheme } from '../types';
+import type { TabLayoutMode, TabTheme } from '../types';
 
 interface TabSheetViewProps {
   sheetRef: RefObject<HTMLDivElement>;
   scrollRef: RefObject<HTMLDivElement>;
   tabTheme: TabTheme;
+  tabLayoutMode: TabLayoutMode;
   fileError: string | null;
   onFileDrop: (file: File) => void;
 }
@@ -14,6 +15,7 @@ export function TabSheetView({
   sheetRef,
   scrollRef,
   tabTheme,
+  tabLayoutMode,
   fileError,
   onFileDrop,
 }: TabSheetViewProps) {
@@ -21,7 +23,9 @@ export function TabSheetView({
 
   return (
     <section
-      className={`tab-sheet-pane ${tabTheme === 'light' ? 'is-light' : 'is-dark'}`}
+      className={`tab-sheet-pane ${tabTheme === 'light' ? 'is-light' : 'is-dark'} ${
+        tabLayoutMode === 'strip' ? 'is-strip' : ''
+      }`}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragging(true);
@@ -34,10 +38,6 @@ export function TabSheetView({
         if (file) onFileDrop(file);
       }}
     >
-      <div className="tab-sheet-hint">
-        Kéo chuột trên tab để lặp đoạn A–B · Kéo thả file Guitar Pro (.gp, .gp5, .gpx) vào đây
-      </div>
-
       {fileError && <div className="tab-error-banner">{fileError}</div>}
 
       <div ref={scrollRef} className="tab-scroll-viewport">

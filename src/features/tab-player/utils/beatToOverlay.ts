@@ -45,6 +45,7 @@ export interface StringEffectCue {
 export interface BeatMappingOptions {
   capo?: number;
   tuningHighToLow?: readonly number[];
+  lookaheadBeats?: number;
 }
 
 export interface BeatOverlayResult {
@@ -256,8 +257,10 @@ export function mapBeatToVfxPayload(
 ): TabBeatVfxPayload {
   const capo = normalizeCapo(options?.capo);
   const tuning = options?.tuningHighToLow;
+  const maxSteps = Math.max(1, options?.lookaheadBeats ?? 5);
   const activeNotes: ActiveTabNote[] = [];
   const upcomingNotes: UpcomingTabNote[] = [];
+  const activeCells = new Set<string>();
 
   if (currentBeat) {
     for (const note of currentBeat.notes) {
@@ -265,6 +268,7 @@ export function mapBeatToVfxPayload(
       if (s === null) continue;
       const rawFret = note.fret + capo;
       const f = clampFret(rawFret);
+      activeCells.add(`${s}:${f}`);
       const { pc } = resolveMidiAndPc(s, rawFret, tuning);
       const noteName = getNoteName(pc, accidentalMode);
       const hasBend = Boolean(note.bendPoints && note.bendPoints.some((p) => p.value > 0));
@@ -333,19 +337,37 @@ export function mapBeatToVfxPayload(
     }
   }
 
-  if (nextBeat) {
-    for (const note of nextBeat.notes) {
-      const s = toStringIndex(note.string);
-      if (s === null) continue;
-      const rawFret = note.fret + capo;
-      const f = clampFret(rawFret);
-      const { pc } = resolveMidiAndPc(s, rawFret, tuning);
-      upcomingNotes.push({
-        stringIndex: s,
-        fret: f,
-        noteName: note.isDead ? 'X' : getNoteName(pc, accidentalMode),
-      });
+  const seenUpcomingCells = new Set<string>();
+  let cursor: BeatInput | null | undefined = nextBeat;
+  let stepIndex = 0;
+  let hops = 0;
+
+  while (cursor && stepIndex < maxSteps && hops < 16) {
+    hops += 1;
+    if (cursor.notes.length > 0) {
+      stepIndex += 1;
+      for (const note of cursor.notes) {
+        const s = toStringIndex(note.string);
+        if (s === null) continue;
+        const rawFret = note.fret + capo;
+        const f = clampFret(rawFret);
+        const cellId = `${s}:${f}`;
+
+        if (stepIndex >= 2 && (activeCells.has(cellId) || seenUpcomingCells.has(cellId))) {
+          continue;
+        }
+        seenUpcomingCells.add(cellId);
+
+        const { pc } = resolveMidiAndPc(s, rawFret, tuning);
+        upcomingNotes.push({
+          stringIndex: s,
+          fret: f,
+          noteName: note.isDead ? 'X' : getNoteName(pc, accidentalMode),
+          stepIndex,
+        });
+      }
     }
+    cursor = cursor.nextBeat;
   }
 
   return {

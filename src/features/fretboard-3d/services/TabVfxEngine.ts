@@ -28,7 +28,8 @@ const TECHNIQUE_PALETTES: Record<string, PaletteColors> = {
   dead: { rim: '#9C5B58', glowHex: 0x9c5b58, text: '#F2D2D0' },
   'palm-mute': { rim: '#C9A97E', glowHex: 0xc9a97e, text: '#F4ECE1' },
   harmonic: { rim: '#6EC8CA', glowHex: 0x6ec8ca, text: '#E8FCFC' },
-  upcoming: { rim: '#6D9E5B', glowHex: 0x7cb868, text: '#E6F5E0' },
+  upcoming: { rim: '#E8DEC8', glowHex: 0xf2c272, text: '#FFF7E8' },
+  upcomingPhrase: { rim: 'rgba(244, 236, 225, 0.72)', glowHex: 0xe8dec8, text: '#F4ECE1' },
 };
 
 function createSoftHaloTexture(): THREE.CanvasTexture {
@@ -87,6 +88,7 @@ function createLuminousDiscTexture(
   textColor: string,
   isGhost: boolean,
   isRootAccent: boolean = false,
+  ghostStyle: 'next' | 'phrase' = 'next',
 ): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -98,14 +100,18 @@ function createLuminousDiscTexture(
   // Translucent dark-glass core so the vibrating string remains visible behind the ring
   ctx.beginPath();
   ctx.arc(128, 128, 108, 0, Math.PI * 2);
-  ctx.fillStyle = isGhost ? 'rgba(16, 13, 10, 0.45)' : 'rgba(16, 13, 10, 0.72)';
+  ctx.fillStyle = isGhost
+    ? ghostStyle === 'phrase'
+      ? 'rgba(12, 10, 8, 0.56)'
+      : 'rgba(16, 13, 10, 0.52)'
+    : 'rgba(16, 13, 10, 0.72)';
   ctx.fill();
 
   // Outer soft rim bloom
   ctx.beginPath();
   ctx.arc(128, 128, 108, 0, Math.PI * 2);
   ctx.strokeStyle = rimColor;
-  ctx.lineWidth = isGhost ? 10 : 16;
+  ctx.lineWidth = isGhost ? (ghostStyle === 'phrase' ? 8 : 11) : 16;
   ctx.stroke();
 
   // Subtle double-ring accent for Key Root notes
@@ -197,12 +203,33 @@ interface ActiveVisual {
 
 interface UpcomingVisual {
   note: UpcomingTabNote;
+  stepIndex: number;
+  baseOpacity: number;
   previewMesh: THREE.Mesh;
   previewMat: THREE.MeshBasicMaterial;
-  countdownMesh: THREE.Mesh;
-  countdownMat: THREE.MeshBasicMaterial;
+  countdownMesh?: THREE.Mesh;
+  countdownMat?: THREE.MeshBasicMaterial;
   x: number;
   z: number;
+}
+
+interface TransitionCometTail {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+}
+
+interface TransitionCometVisual {
+  curve: THREE.QuadraticBezierCurve3;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  arcH: number;
+  headMesh: THREE.Mesh;
+  headMat: THREE.MeshBasicMaterial;
+  haloMesh: THREE.Mesh;
+  haloMat: THREE.MeshBasicMaterial;
+  tails: TransitionCometTail[];
 }
 
 interface RippleVisual {
@@ -223,12 +250,14 @@ export class TabVfxEngine {
 
   private readonly discPlaneGeo: THREE.PlaneGeometry;
   private readonly haloPlaneGeo: THREE.PlaneGeometry;
+  private readonly cometHaloPlaneGeo: THREE.PlaneGeometry;
   private readonly ringPlaneGeo: THREE.PlaneGeometry;
   private readonly cometGeo: THREE.SphereGeometry;
 
   private labelMode: TabNoteLabelMode = 'note';
   private activeVisuals: ActiveVisual[] = [];
   private upcomingVisuals: UpcomingVisual[] = [];
+  private transitionComets: TransitionCometVisual[] = [];
   private ripples: RippleVisual[] = [];
   private beatDisposableObjects: Array<{ dispose: () => void }> = [];
 
@@ -240,6 +269,7 @@ export class TabVfxEngine {
     this.ringTex = createThinRingTexture();
     this.discPlaneGeo = new THREE.PlaneGeometry(0.092, 0.092);
     this.haloPlaneGeo = new THREE.PlaneGeometry(0.28, 0.28);
+    this.cometHaloPlaneGeo = new THREE.PlaneGeometry(0.16, 0.16);
     this.ringPlaneGeo = new THREE.PlaneGeometry(0.11, 0.11);
     this.cometGeo = new THREE.SphereGeometry(0.018, 12, 12);
   }
@@ -250,8 +280,9 @@ export class TabVfxEngine {
     textColor: string,
     isGhost: boolean,
     isRootAccent: boolean = false,
+    ghostStyle: 'next' | 'phrase' = 'next',
   ): THREE.CanvasTexture {
-    const key = `${label}|${rimColor}|${textColor}|${isGhost ? 1 : 0}|${isRootAccent ? 1 : 0}`;
+    const key = `${label}|${rimColor}|${textColor}|${isGhost ? 1 : 0}|${isRootAccent ? 1 : 0}|${ghostStyle}`;
     const existing = this.labelTexCache.get(key);
     if (existing) return existing;
 
@@ -261,6 +292,7 @@ export class TabVfxEngine {
       textColor,
       isGhost,
       isRootAccent,
+      ghostStyle,
     );
     if (this.labelTexCache.size > 160) {
       const firstKey = this.labelTexCache.keys().next().value;
@@ -282,22 +314,38 @@ export class TabVfxEngine {
       if (a.cometMesh) this.group.remove(a.cometMesh);
     }
     for (const u of this.upcomingVisuals) {
-      this.group.remove(u.previewMesh, u.countdownMesh);
+      this.group.remove(u.previewMesh);
+      if (u.countdownMesh) this.group.remove(u.countdownMesh);
+    }
+    for (const c of this.transitionComets) {
+      this.group.remove(c.headMesh, c.haloMesh);
+      for (const tail of c.tails) {
+        this.group.remove(tail.mesh);
+      }
     }
     for (const d of this.beatDisposableObjects) {
       d.dispose();
     }
     this.activeVisuals = [];
     this.upcomingVisuals = [];
+    this.transitionComets = [];
     this.beatDisposableObjects = [];
   }
 
-  private spawnRipple(x: number, z: number, colorHex: number, duration = 0.42): void {
+  private spawnRipple(
+    x: number,
+    z: number,
+    colorHex: number,
+    duration = 0.42,
+    startScale = 0.85,
+    endScale = 3.1,
+    initialOpacity = 0.9,
+  ): void {
     const mat = new THREE.MeshBasicMaterial({
       map: this.ringTex,
       color: colorHex,
       transparent: true,
-      opacity: 0.9,
+      opacity: initialOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -310,8 +358,8 @@ export class TabVfxEngine {
       mat,
       age: 0,
       duration,
-      startScale: 0.85,
-      endScale: 3.1,
+      startScale,
+      endScale,
     });
   }
 
@@ -332,9 +380,17 @@ export class TabVfxEngine {
       a.discMat.needsUpdate = true;
     }
     for (const u of this.upcomingVisuals) {
-      const palette = TECHNIQUE_PALETTES.upcoming;
+      const isStepOne = u.stepIndex === 1;
+      const palette = isStepOne ? TECHNIQUE_PALETTES.upcoming : TECHNIQUE_PALETTES.upcomingPhrase;
       const label = formatNoteLabel(u.note, mode);
-      u.previewMat.map = this.getLabelTexture(label, palette.rim, palette.text, true);
+      u.previewMat.map = this.getLabelTexture(
+        label,
+        palette.rim,
+        palette.text,
+        true,
+        false,
+        isStepOne ? 'next' : 'phrase',
+      );
       u.previewMat.needsUpdate = true;
     }
   }
@@ -391,13 +447,13 @@ export class TabVfxEngine {
       haloMesh.position.set(baseX, 0.041, baseZ);
       this.group.add(haloMesh);
 
-      // Impact shockwave on strike
-      this.spawnRipple(
-        baseX,
-        baseZ,
-        palette.glowHex,
-        note.isDead || note.isPalmMute ? 0.2 : 0.44,
-      );
+      // Impact shockwave on strike (double concentric rings for regular/accented hits)
+      if (note.isDead || note.isPalmMute) {
+        this.spawnRipple(baseX, baseZ, palette.glowHex, 0.2, 0.85, 2.2, 0.72);
+      } else {
+        this.spawnRipple(baseX, baseZ, palette.glowHex, 0.4, 0.85, 2.75, 0.92);
+        this.spawnRipple(baseX, baseZ, 0xf7b944, 0.56, 0.95, 3.6, 0.52);
+      }
 
       // Kick string physical vibration + emissive energy
       if (strings && strings[note.stringIndex]) {
@@ -440,7 +496,7 @@ export class TabVfxEngine {
         visual.bendArcMesh = bendArcMesh;
       }
 
-      // Slide glowing trail rail
+      // Slide glowing trail rail (outer warm glow + luminous inner core)
       if (note.technique === 'slide' && note.slideToFret !== undefined) {
         const toX = getFretXPos(note.slideToFret);
         const toZ = stringZ(note.stringIndex, toX);
@@ -448,7 +504,7 @@ export class TabVfxEngine {
           new THREE.Vector3(baseX, 0.046, baseZ),
           new THREE.Vector3(toX, 0.046, toZ),
         );
-        const trailGeo = new THREE.TubeGeometry(slideCurve, 1, 0.008, 6, false);
+        const trailGeo = new THREE.TubeGeometry(slideCurve, 1, 0.012, 6, false);
         const slideTrailMat = new THREE.MeshBasicMaterial({
           color: palette.glowHex,
           transparent: true,
@@ -456,8 +512,18 @@ export class TabVfxEngine {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        this.beatDisposableObjects.push(trailGeo, slideTrailMat);
+        const coreGeo = new THREE.TubeGeometry(slideCurve, 1, 0.005, 6, false);
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: 0xfff6dc,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        this.beatDisposableObjects.push(trailGeo, slideTrailMat, coreGeo, coreMat);
         const slideTrailMesh = new THREE.Mesh(trailGeo, slideTrailMat);
+        const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+        slideTrailMesh.add(coreMesh);
         this.group.add(slideTrailMesh);
         visual.slideTrailMesh = slideTrailMesh;
         visual.slideTrailMat = slideTrailMat;
@@ -511,49 +577,201 @@ export class TabVfxEngine {
       this.activeVisuals.push(visual);
     }
 
-    // Approaching Countdown Rings for next-beat notes
+    // Stepped lookahead preview discs (step 1 with countdown ring, step 2..N minimalist ghosts)
+    const stepOneUpcoming: UpcomingTabNote[] = [];
     for (const up of payload.upcomingNotes) {
-      const palette = TECHNIQUE_PALETTES.upcoming;
+      const step = up.stepIndex ?? 1;
+      const isStepOne = step === 1;
+      if (isStepOne) stepOneUpcoming.push(up);
+
+      const palette = isStepOne ? TECHNIQUE_PALETTES.upcoming : TECHNIQUE_PALETTES.upcomingPhrase;
       const ux = getFretXPos(up.fret);
       const uz = stringZ(up.stringIndex, ux);
       const label = formatNoteLabel(up, this.labelMode);
 
+      const stepOpacity =
+        step === 1
+          ? 0.38
+          : step === 2
+            ? 0.58
+            : step === 3
+              ? 0.44
+              : step === 4
+                ? 0.32
+                : 0.22;
+      const stepScale =
+        step === 1
+          ? 0.86
+          : step === 2
+            ? 0.84
+            : step === 3
+              ? 0.8
+              : step === 4
+                ? 0.76
+                : 0.72;
+
       const previewMat = new THREE.MeshBasicMaterial({
-        map: this.getLabelTexture(label, palette.rim, palette.text, true),
+        map: this.getLabelTexture(
+          label,
+          palette.rim,
+          palette.text,
+          true,
+          false,
+          isStepOne ? 'next' : 'phrase',
+        ),
         transparent: true,
-        opacity: 0.42,
+        opacity: stepOpacity,
         depthWrite: false,
       });
       const previewMesh = new THREE.Mesh(this.discPlaneGeo, previewMat);
       previewMesh.rotation.x = -Math.PI / 2;
-      previewMesh.scale.setScalar(0.84);
-      previewMesh.position.set(ux, 0.046, uz);
+      previewMesh.scale.setScalar(stepScale);
+      previewMesh.position.set(ux, isStepOne ? 0.047 : 0.044, uz);
 
-      const countdownMat = new THREE.MeshBasicMaterial({
-        map: this.ringTex,
-        color: palette.glowHex,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const countdownMesh = new THREE.Mesh(this.ringPlaneGeo, countdownMat);
-      countdownMesh.rotation.x = -Math.PI / 2;
-      countdownMesh.scale.setScalar(2.15);
-      countdownMesh.position.set(ux, 0.045, uz);
+      this.beatDisposableObjects.push(previewMat);
+      this.group.add(previewMesh);
 
-      this.beatDisposableObjects.push(previewMat, countdownMat);
-      this.group.add(previewMesh, countdownMesh);
+      if (isStepOne) {
+        const countdownMat = new THREE.MeshBasicMaterial({
+          map: this.ringTex,
+          color: palette.glowHex,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const countdownMesh = new THREE.Mesh(this.ringPlaneGeo, countdownMat);
+        countdownMesh.rotation.x = -Math.PI / 2;
+        countdownMesh.scale.setScalar(2.15);
+        countdownMesh.position.set(ux, 0.045, uz);
 
-      this.upcomingVisuals.push({
-        note: up,
-        previewMesh,
-        previewMat,
-        countdownMesh,
-        countdownMat,
-        x: ux,
-        z: uz,
-      });
+        this.beatDisposableObjects.push(countdownMat);
+        this.group.add(countdownMesh);
+
+        this.upcomingVisuals.push({
+          note: up,
+          stepIndex: step,
+          baseOpacity: stepOpacity,
+          previewMesh,
+          previewMat,
+          countdownMesh,
+          countdownMat,
+          x: ux,
+          z: uz,
+        });
+      } else {
+        this.upcomingVisuals.push({
+          note: up,
+          stepIndex: step,
+          baseOpacity: stepOpacity,
+          previewMesh,
+          previewMat,
+          x: ux,
+          z: uz,
+        });
+      }
+    }
+
+    // Bouncing Transition Comets from active notes -> immediate next-beat (step 1) notes
+    if (payload.activeNotes.length > 0 && stepOneUpcoming.length > 0) {
+      const leadActive = [...payload.activeNotes]
+        .sort((a, b) => b.stringIndex - a.stringIndex)
+        .slice(0, 2);
+      const tailScales = [0.82, 0.68, 0.54, 0.42, 0.3, 0.2];
+      const tailColors = [0xfff8e6, 0xfff0cc, 0xfce1a8, 0xf8d084, 0xf5c26c, 0xf2b55c];
+
+      for (const src of leadActive) {
+        let bestTarget = stepOneUpcoming[0];
+        let bestDist = Infinity;
+        for (const cand of stepOneUpcoming) {
+          const d = Math.abs(cand.stringIndex - src.stringIndex) * 10 + Math.abs(cand.fret - src.fret);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTarget = cand;
+          }
+        }
+        if (!bestTarget) continue;
+
+        const isSlideToTarget =
+          src.technique === 'slide' &&
+          src.stringIndex === bestTarget.stringIndex &&
+          src.slideToFret === bestTarget.fret;
+        const isHpToTarget =
+          (src.technique === 'hammer' || src.technique === 'pull') &&
+          src.stringIndex === bestTarget.stringIndex &&
+          src.hammerPullToFret === bestTarget.fret;
+        if (isSlideToTarget || isHpToTarget) continue;
+
+        const fromX = getFretXPos(src.fret);
+        const fromZ = stringZ(src.stringIndex, fromX);
+        const toX = getFretXPos(bestTarget.fret);
+        const toZ = stringZ(bestTarget.stringIndex, toX);
+        const dist = Math.hypot(toX - fromX, toZ - fromZ);
+        const arcH = dist < 0.02 ? 0.16 : 0.12 + Math.min(0.15, dist * 0.22);
+
+        const curve = new THREE.QuadraticBezierCurve3(
+          new THREE.Vector3(fromX, 0.056, fromZ),
+          new THREE.Vector3((fromX + toX) / 2, arcH, (fromZ + toZ) / 2),
+          new THREE.Vector3(toX, 0.056, toZ),
+        );
+
+        const headMat = new THREE.MeshBasicMaterial({
+          color: 0xfffdf6,
+          transparent: true,
+          opacity: 0.96,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const headMesh = new THREE.Mesh(this.cometGeo, headMat);
+        headMesh.scale.setScalar(1.05);
+        headMesh.position.set(fromX, 0.056, fromZ);
+
+        const haloMat = new THREE.MeshBasicMaterial({
+          map: this.softHaloTex,
+          color: 0xffe4a8,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const haloMesh = new THREE.Mesh(this.cometHaloPlaneGeo, haloMat);
+        haloMesh.rotation.x = -Math.PI / 2;
+        haloMesh.position.set(fromX, 0.058, fromZ);
+
+        this.beatDisposableObjects.push(headMat, haloMat);
+        this.group.add(headMesh, haloMesh);
+
+        const tails: TransitionCometTail[] = [];
+        for (let k = 0; k < tailScales.length; k++) {
+          const tailMat = new THREE.MeshBasicMaterial({
+            color: tailColors[k],
+            transparent: true,
+            opacity: Math.max(0.18, 0.78 - k * 0.11),
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const tailMesh = new THREE.Mesh(this.cometGeo, tailMat);
+          tailMesh.scale.setScalar(tailScales[k]);
+          tailMesh.position.set(fromX, 0.056, fromZ);
+          this.beatDisposableObjects.push(tailMat);
+          this.group.add(tailMesh);
+          tails.push({ mesh: tailMesh, mat: tailMat });
+        }
+
+        this.transitionComets.push({
+          curve,
+          fromX,
+          fromZ,
+          toX,
+          toZ,
+          arcH,
+          headMesh,
+          headMat,
+          haloMesh,
+          haloMat,
+          tails,
+        });
+      }
     }
   }
 
@@ -636,12 +854,51 @@ export class TabVfxEngine {
       }
     }
 
-    // 2. Update Approaching Countdown Rings (shrink from 2.15 -> 1.0 over beatDuration)
+    // 2. Update Upcoming Ghosts + Approaching Countdown Rings (step 1 shrinks 2.15 -> 1.0)
     for (const up of this.upcomingVisuals) {
-      const shrink = 2.15 - 1.15 * u;
-      up.countdownMesh.scale.setScalar(shrink);
-      up.countdownMat.opacity = 0.32 + 0.55 * u;
-      up.previewMat.opacity = 0.28 + 0.28 * u;
+      if (up.stepIndex === 1 && up.countdownMesh && up.countdownMat) {
+        const shrink = 2.15 - 1.15 * u;
+        up.countdownMesh.scale.setScalar(shrink);
+        up.countdownMat.opacity = 0.34 + 0.54 * u;
+        up.previewMat.opacity = 0.38 + 0.34 * u;
+      } else {
+        up.previewMat.opacity = Math.min(0.85, up.baseOpacity + 0.12 * u);
+      }
+    }
+
+    // 2b. Update Bouncing Transition Comets + Luminous Trails
+    const cometT = Math.min(1, u / 0.96);
+    const cometVisible = cometT < 1;
+    const sampleCometPos = (c: TransitionCometVisual, rawT: number, out: THREE.Vector3) => {
+      const clamped = Math.max(0, Math.min(1, rawT));
+      const easeXZ = clamped * clamped * (3 - 2 * clamped);
+      const x = c.fromX + (c.toX - c.fromX) * easeXZ;
+      const z = c.fromZ + (c.toZ - c.fromZ) * easeXZ;
+      const y = 0.056 + 4 * clamped * (1 - clamped) * (c.arcH - 0.056);
+      out.set(x, y, z);
+    };
+    const tmpPos = new THREE.Vector3();
+    for (const c of this.transitionComets) {
+      c.headMesh.visible = cometVisible;
+      c.haloMesh.visible = cometVisible;
+      if (cometVisible) {
+        sampleCometPos(c, cometT, tmpPos);
+        c.headMesh.position.copy(tmpPos);
+        c.haloMesh.position.set(tmpPos.x, tmpPos.y + 0.002, tmpPos.z);
+        c.headMat.opacity = cometT > 0.85 ? ((1 - cometT) / 0.15) * 0.96 : 0.96;
+        c.haloMat.opacity = cometT > 0.85 ? ((1 - cometT) / 0.15) * 0.72 : 0.72;
+      }
+      for (let k = 0; k < c.tails.length; k++) {
+        const tailT = cometT - (k + 1) * 0.042;
+        const tail = c.tails[k];
+        const showTail = cometVisible && tailT > 0;
+        tail.mesh.visible = showTail;
+        if (showTail) {
+          sampleCometPos(c, tailT, tmpPos);
+          tail.mesh.position.copy(tmpPos);
+          tail.mat.opacity = Math.max(0.12, 0.78 - k * 0.11) * (cometT > 0.85 ? (1 - cometT) / 0.15 : 1);
+        }
+      }
     }
 
     // 3. Update expanding Shockwave Impact Ripples
@@ -664,6 +921,9 @@ export class TabVfxEngine {
 
   public hasActiveAnimations(): boolean {
     if (this.ripples.length > 0) return true;
+    if (this.transitionComets.length > 0 && this.beatElapsed < this.beatDurationSec) {
+      return true;
+    }
     if (this.activeVisuals.length > 0 && this.beatElapsed < this.beatDurationSec + 0.45) {
       return true;
     }
@@ -695,6 +955,7 @@ export class TabVfxEngine {
     this.ringTex.dispose();
     this.discPlaneGeo.dispose();
     this.haloPlaneGeo.dispose();
+    this.cometHaloPlaneGeo.dispose();
     this.ringPlaneGeo.dispose();
     this.cometGeo.dispose();
     for (const tex of this.labelTexCache.values()) {
