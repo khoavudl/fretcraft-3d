@@ -129,9 +129,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const [isLooping, setIsLooping] = useState(false);
   const [hasRange, setHasRange] = useState(false);
   const [pendingLoopA, setPendingLoopA] = useState<AbLoopPoint | null>(null);
-  const pendingLoopARef = useRef<AbLoopPoint | null>(null);
-  pendingLoopARef.current = pendingLoopA;
-  const lastBeatTapRef = useRef<{ tick: number; timeMs: number } | null>(null);
+  const pendingLoopABeatRef = useRef<model.Beat | null>(null);
+  const lastDownBeatRef = useRef<model.Beat | null>(null);
+  const lastBeatTapRef = useRef<{ barIndex: number; timeMs: number } | null>(null);
   const [countIn, setCountIn] = useState(false);
   const [metronome, setMetronome] = useState(false);
   const [trainerEnabled, setTrainerEnabled] = useState(false);
@@ -306,37 +306,93 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
     });
 
     api.beatMouseDown.on((beat) => {
-      const startTick = beat.absolutePlaybackStart ?? 0;
-      const dur = beat.playbackDuration || 480;
-      const endTick = startTick + dur;
-      const barNumber = (beat.voice?.bar?.index ?? 0) + 1;
+      lastDownBeatRef.current = beat;
+    });
+
+    api.beatMouseUp.on((beat) => {
+      const downBeat = lastDownBeatRef.current;
+      lastDownBeatRef.current = null;
+      if (!beat || !downBeat) return;
+
+      const downBarIdx = downBeat.voice?.bar?.index ?? -1;
+      const upBarIdx = beat.voice?.bar?.index ?? -1;
+      if (
+        downBarIdx < 0 ||
+        upBarIdx !== downBarIdx ||
+        Math.abs((downBeat.absolutePlaybackStart ?? 0) - (beat.absolutePlaybackStart ?? 0)) > 480
+      ) {
+        return;
+      }
+
       const now = performance.now();
       const prevTap = lastBeatTapRef.current;
 
-      if (prevTap && now - prevTap.timeMs <= 380 && Math.abs(prevTap.tick - startTick) <= 480) {
+      if (prevTap && now - prevTap.timeMs <= 420 && prevTap.barIndex === upBarIdx) {
         lastBeatTapRef.current = null;
-        const curA = pendingLoopARef.current;
-        if (!curA) {
-          if (api.playbackRange) {
-            api.playbackRange = null;
-          }
-          setPendingLoopA({ tick: startTick, barNumber });
+        const beatA = pendingLoopABeatRef.current;
+
+        if (!beatA) {
+          pendingLoopABeatRef.current = beat;
+          setPendingLoopA({
+            tick: beat.absolutePlaybackStart ?? 0,
+            barNumber: upBarIdx + 1,
+          });
+          window.setTimeout(() => {
+            if (apiRef.current !== api) return;
+            if (api.playbackRange) {
+              api.playbackRange = null;
+              api.clearPlaybackRangeHighlight();
+            }
+          }, 0);
         } else {
-          const { startTick: rangeStart, endTick: rangeEnd } = buildAbPlaybackRange(
-            curA.tick,
-            endTick,
-          );
-          const range = new synth.PlaybackRange();
-          range.startTick = rangeStart;
-          range.endTick = rangeEnd;
-          api.playbackRange = range;
-          api.isLooping = true;
-          setIsLooping(true);
-          setHasRange(true);
+          const barA = beatA.voice?.bar;
+          const barB = beat.voice?.bar;
+          const barAIdx = barA?.index ?? upBarIdx;
+          const barBIdx = barB?.index ?? upBarIdx;
+          const startBar = barAIdx <= barBIdx ? barA : barB;
+          const endBar = barAIdx <= barBIdx ? barB : barA;
+          const startBeats = startBar?.voices.find((v) => v.beats.length > 0)?.beats;
+          const endBeats = endBar?.voices.find((v) => v.beats.length > 0)?.beats;
+          const startBeat = startBeats?.[0] ?? (barAIdx <= barBIdx ? beatA : beat);
+          const endBeat =
+            endBeats?.[endBeats.length - 1] ?? (barAIdx <= barBIdx ? beat : beatA);
+
+          pendingLoopABeatRef.current = null;
           setPendingLoopA(null);
+
+          window.setTimeout(() => {
+            if (apiRef.current !== api) return;
+            if (startBeat !== endBeat) {
+              try {
+                api.highlightPlaybackRange(startBeat, endBeat);
+                api.applyPlaybackRangeFromHighlight();
+              } catch {
+                const tickA = startBeat.absolutePlaybackStart ?? 0;
+                const tickB =
+                  (endBeat.absolutePlaybackStart ?? 0) + (endBeat.playbackDuration || 480);
+                const { startTick, endTick } = buildAbPlaybackRange(tickA, tickB);
+                const range = new synth.PlaybackRange();
+                range.startTick = startTick;
+                range.endTick = endTick;
+                api.playbackRange = range;
+              }
+            } else {
+              const tickA = startBeat.absolutePlaybackStart ?? 0;
+              const tickB =
+                (endBeat.absolutePlaybackStart ?? 0) + (endBeat.playbackDuration || 480);
+              const { startTick, endTick } = buildAbPlaybackRange(tickA, tickB);
+              const range = new synth.PlaybackRange();
+              range.startTick = startTick;
+              range.endTick = endTick;
+              api.playbackRange = range;
+            }
+            api.isLooping = true;
+            setIsLooping(true);
+            setHasRange(true);
+          }, 0);
         }
       } else {
-        lastBeatTapRef.current = { tick: startTick, timeMs: now };
+        lastBeatTapRef.current = { barIndex: upBarIdx, timeMs: now };
       }
     });
 
@@ -379,7 +435,9 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
       setFileError(null);
       setScoreTitle(score.title || 'Guitar Pro Tab');
       lastTickRef.current = 0;
+      lastDownBeatRef.current = null;
       lastBeatTapRef.current = null;
+      pendingLoopABeatRef.current = null;
       setPendingLoopA(null);
       const barChords = detectScoreBarChords(score);
       barChordsRef.current = barChords;
@@ -598,9 +656,12 @@ export function useTabPlayer(options?: UseTabPlayerOptions) {
   const clearPlaybackRange = useCallback(() => {
     if (apiRef.current) {
       apiRef.current.playbackRange = null;
+      apiRef.current.clearPlaybackRangeHighlight();
     }
     setHasRange(false);
     setPendingLoopA(null);
+    pendingLoopABeatRef.current = null;
+    lastDownBeatRef.current = null;
     lastBeatTapRef.current = null;
   }, []);
 

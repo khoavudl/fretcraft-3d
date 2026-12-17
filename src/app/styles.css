@@ -1395,12 +1395,19 @@ button:focus-visible {
     display: inline-flex !important;
   }
 
+  .tab-transport-bar .transport-files {
+    flex: 1 1 0;
+    min-width: 68px;
+  }
+
   .tab-transport-bar .studio-select-wrap {
+    width: 100%;
     max-width: 122px;
+    min-width: 0;
   }
 
   .tab-transport-bar .track-picker-trigger {
-    max-width: 118px;
+    max-width: 104px;
   }
 }
 
