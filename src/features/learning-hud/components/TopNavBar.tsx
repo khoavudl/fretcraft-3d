@@ -1,37 +1,37 @@
-import { Eye, EyeOff } from 'lucide-react';
+import { Compass, Eye, EyeOff, FileMusic, Map as MapIcon, Moon, Radio, Sun } from 'lucide-react';
+import type { StudioTheme } from '@/features/fretboard-3d';
 import { CURRICULUM_STAGES } from '@/features/music-theory';
-import { QUIZ_LEVELS, type QuizLevelId } from '@/features/practice-quiz';
 import type { AppMode, CameraPreset, LearningStageId } from '@/shared';
 
 interface TopNavBarProps {
   appMode: AppMode;
   stage: LearningStageId;
-  quizLevel: QuizLevelId;
   cameraPreset: CameraPreset;
+  studioTheme: StudioTheme;
   hudHidden: boolean;
   onSelectAppMode: (mode: AppMode) => void;
   onSelectStage: (stage: LearningStageId) => void;
-  onSelectQuizLevel: (level: QuizLevelId) => void;
   onSelectCamera: (preset: CameraPreset) => void;
+  onToggleStudioTheme: () => void;
   onToggleHud: () => void;
 }
 
 const CAMERA_OPTIONS: Array<{ id: CameraPreset; label: string; keyHint: string }> = [
   { id: 'pov', label: 'POV', keyHint: '1' },
-  { id: 'front', label: 'Phẳng', keyHint: '2' },
+  { id: 'front', label: '2D', keyHint: '2' },
   { id: 'studio', label: '3/4', keyHint: '3' },
 ];
 
 export function TopNavBar({
   appMode,
   stage,
-  quizLevel,
   cameraPreset,
+  studioTheme,
   hudHidden,
   onSelectAppMode,
   onSelectStage,
-  onSelectQuizLevel,
   onSelectCamera,
+  onToggleStudioTheme,
   onToggleHud,
 }: TopNavBarProps) {
   return (
@@ -47,31 +47,44 @@ export function TopNavBar({
             className={`mode-btn ${appMode === 'tab' ? 'is-active' : ''}`}
             onClick={() => onSelectAppMode('tab')}
           >
-            Chạy Tab
+            <FileMusic size={14} />
+            <span>Chạy Tab</span>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={appMode === 'explore'}
-            className={`mode-btn ${appMode === 'explore' ? 'is-active' : ''}`}
-            onClick={() => onSelectAppMode('explore')}
+            aria-selected={appMode === 'path'}
+            className={`mode-btn ${appMode === 'path' ? 'is-active' : ''}`}
+            onClick={() => onSelectAppMode('path')}
           >
-            Khám phá
+            <MapIcon size={14} />
+            <span>Lộ trình</span>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={appMode === 'quiz'}
-            className={`mode-btn ${appMode === 'quiz' ? 'is-active' : ''}`}
-            onClick={() => onSelectAppMode('quiz')}
+            aria-selected={appMode === 'jam'}
+            className={`mode-btn ${appMode === 'jam' ? 'is-active' : ''}`}
+            onClick={() => onSelectAppMode('jam')}
           >
-            Luyện tập
+            <Radio size={14} />
+            <span>Phòng Jam</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={appMode === 'lookup'}
+            className={`mode-btn ${appMode === 'lookup' ? 'is-active' : ''}`}
+            onClick={() => onSelectAppMode('lookup')}
+          >
+            <Compass size={14} />
+            <span>Tra cứu</span>
           </button>
         </div>
       </div>
 
-      {!hudHidden && appMode === 'explore' && (
-        <nav className="stage-stepper" aria-label="Lộ trình học">
+      {!hudHidden && appMode === 'lookup' && (
+        <nav className="stage-stepper" aria-label="Bảng tra cứu cần đàn">
           {CURRICULUM_STAGES.map((item) => {
             const active = item.id === stage;
             return (
@@ -81,25 +94,6 @@ export function TopNavBar({
                 className={`stage-pill ${active ? 'is-active' : ''}`}
                 onClick={() => onSelectStage(item.id)}
                 title={item.fullTitle}
-              >
-                {item.shortTitle}
-              </button>
-            );
-          })}
-        </nav>
-      )}
-
-      {!hudHidden && appMode === 'quiz' && (
-        <nav className="stage-stepper" aria-label="Bài tập luyện phản xạ">
-          {QUIZ_LEVELS.map((item) => {
-            const active = item.id === quizLevel;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`stage-pill ${active ? 'is-active' : ''}`}
-                onClick={() => onSelectQuizLevel(item.id)}
-                title={item.description}
               >
                 {item.shortTitle}
               </button>
@@ -122,6 +116,16 @@ export function TopNavBar({
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          className="icon-btn quiet"
+          onClick={onToggleStudioTheme}
+          aria-label={studioTheme === 'loft' ? 'Chuyển sang Sân khấu tối' : 'Chuyển sang Xưởng đàn sáng'}
+          title={studioTheme === 'loft' ? 'Chế độ Sân khấu tối' : 'Chế độ Sáng ấm (Sunlit Loft)'}
+        >
+          {studioTheme === 'loft' ? <Moon size={16} /> : <Sun size={16} />}
+        </button>
 
         <button
           type="button"

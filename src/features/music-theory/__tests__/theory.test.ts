@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { NUM_FRETS, OPEN_MIDI } from '@/shared';
-import type { ChordQuality, PentatonicBox, PitchClass, TriadInversion, VoicingGroup } from '@/shared';
+import type {
+  ChordQuality,
+  ColorToneLayer,
+  PentatonicBox,
+  PitchClass,
+  TriadInversion,
+  TriadStringSet,
+  VoicingGroup,
+} from '@/shared';
 import {
+  COLOR_TONE_INTERVALS,
+  TRIAD_STRING_SET_INDICES,
   getCagedInstances,
   getExtendedPentatonicPositions,
   getLinkedBoxesPositions,
@@ -9,8 +19,10 @@ import {
   getNoteNameWithOctave,
   getPentatonicBoxPositions,
   getPitchClass,
+  getTriadInstances,
   getVoicingInstance,
   solveFretboardOverlay,
+  solveJamOverlay,
 } from '..';
 
 const ALL_KEYS: PitchClass[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -114,24 +126,35 @@ describe('6-string, 5-string, 4-string, Drop-2 & Triad voicings across all 12 ke
     }
   });
 
-  it('produces valid 3-string triads across all 3 inversions and 12 keys', () => {
+  it('produces valid 3-string triads across all 3 string sets, 3 inversions and 12 keys', () => {
+    const stringSets: TriadStringSet[] = ['3-2-1', '4-3-2', '5-4-3'];
     const inversions: TriadInversion[] = [0, 1, 2];
-    for (const root of ALL_KEYS) {
-      for (const quality of ['major', 'minor'] as const) {
-        for (const inv of inversions) {
-          const voicing = getVoicingInstance('3-string-triad', root, quality, inv);
-          const allowed = QUALITY_INTERVALS[quality];
-          const found = new Set<number>();
-          voicing.frets.forEach((f, s) => {
-            if (f === null) return;
-            expect(s).toBeGreaterThanOrEqual(3);
-            expect(f).toBeGreaterThanOrEqual(0);
-            expect(f).toBeLessThanOrEqual(NUM_FRETS);
-            const diff = (getPitchClass(s, f) - root + 12) % 12;
-            expect(allowed).toContain(diff);
-            found.add(diff);
-          });
-          expect(found.size).toBe(3);
+
+    for (const stringSet of stringSets) {
+      const expectedStrings = TRIAD_STRING_SET_INDICES[stringSet];
+      for (const root of ALL_KEYS) {
+        for (const quality of ['major', 'minor'] as const) {
+          for (const inv of inversions) {
+            const voicing = getVoicingInstance('3-string-triad', root, quality, inv, stringSet);
+            const allowed = QUALITY_INTERVALS[quality];
+            const found = new Set<number>();
+            const activeStrings: number[] = [];
+            voicing.frets.forEach((f, s) => {
+              if (f === null) return;
+              activeStrings.push(s);
+              expect(expectedStrings).toContain(s);
+              expect(f).toBeGreaterThanOrEqual(0);
+              expect(f).toBeLessThanOrEqual(NUM_FRETS);
+              const diff = (getPitchClass(s, f) - root + 12) % 12;
+              expect(allowed).toContain(diff);
+              found.add(diff);
+            });
+            expect(activeStrings).toEqual([...expectedStrings]);
+            expect(found.size).toBe(3);
+          }
+
+          const allInvs = getTriadInstances(root, quality, stringSet, 'ALL');
+          expect(allInvs).toHaveLength(3);
         }
       }
     }
@@ -185,6 +208,10 @@ describe('Pentatonic 5 Boxes, Linked Boxes & Extended Diagonal across all 12 key
       for (const pair of pairs) {
         const linked = getLinkedBoxesPositions(root, 'minor', pair);
         expect(linked.length).toBeGreaterThanOrEqual(18);
+        const frets = linked.map((p) => p.fret);
+        expect(Math.max(...frets) - Math.min(...frets)).toBeLessThanOrEqual(6);
+        const slideCount = linked.filter((p) => p.isSlide).length;
+        expect(slideCount).toBe(6);
         for (const pos of linked) {
           expect(pos.fret).toBeGreaterThanOrEqual(0);
           expect(pos.fret).toBeLessThanOrEqual(NUM_FRETS);
@@ -220,5 +247,69 @@ describe('Pentatonic 5 Boxes, Linked Boxes & Extended Diagonal across all 12 key
       const overlay = solveFretboardOverlay({ ...baseState, stage });
       expect(overlay.markers.length).toBeGreaterThan(0);
     }
+  });
+
+  it('appends color tones without overwriting core pentatonic markers', () => {
+    const layers: Exclude<ColorToneLayer, 'none'>[] = ['blues', 'aeolian', 'dorian', 'mixolydian'];
+    for (const colorTones of layers) {
+      const overlay = solveFretboardOverlay({
+        stage: 'caged-penta',
+        rootPc: 9,
+        quality: 'minor',
+        accidentalMode: 'sharp',
+        labelMode: 'interval',
+        cameraPreset: 'pov',
+        fretRange: '0-12',
+        naturalsOnly: false,
+        showOctaveLinks: false,
+        voicingGroup: '6-string',
+        triadInversion: 0,
+        triadStringSet: '3-2-1',
+        cagedSelection: 'ALL',
+        pentatonicMode: colorTones === 'mixolydian' ? 'major' : 'minor',
+        pentatonicBox: 1,
+        showCagedOnPenta: false,
+        combinedMode: 'extended',
+        showChordTonesInCombined: false,
+        colorTones,
+        hudHidden: false,
+      });
+
+      const colorMarkers = overlay.markers.filter((m) => m.role === 'color');
+      expect(colorMarkers.length).toBeGreaterThan(0);
+      const allowedColorDiffs = COLOR_TONE_INTERVALS[colorTones];
+      for (const m of colorMarkers) {
+        const diff = (m.pitchClass - 9 + 12) % 12;
+        expect(allowedColorDiffs).toContain(diff);
+      }
+    }
+  });
+
+  it('solves dynamic jam overlay with position lock, ghost scale & out-of-key chord tones', () => {
+    // Key Bm (11), active chord F#7 (rootPc 6, 3rd = A# = pc 10) locked in frets 6..9
+    const overlay = solveJamOverlay({
+      keyRootPc: 11,
+      scaleMode: 'minor',
+      colorTones: 'blues',
+      activeChord: { rootPc: 6, quality: '7' },
+      fretWindow: [6, 9],
+      accidentalMode: 'sharp',
+    });
+
+    expect(overlay.markers.length).toBeGreaterThan(0);
+    for (const m of overlay.markers) {
+      expect(m.fret).toBeGreaterThanOrEqual(6);
+      expect(m.fret).toBeLessThanOrEqual(9);
+    }
+
+    const activeChordMarkers = overlay.markers.filter(
+      (m) => !m.isGhost && (m.role === 'root' || m.role === 'chord'),
+    );
+    expect(activeChordMarkers.some((m) => m.pitchClass === 10 && m.intervalLabel === '3')).toBe(
+      true,
+    );
+
+    const ghostMarkers = overlay.markers.filter((m) => m.isGhost);
+    expect(ghostMarkers.length).toBeGreaterThan(0);
   });
 });

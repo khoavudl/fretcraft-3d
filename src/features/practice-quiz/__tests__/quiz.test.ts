@@ -4,10 +4,14 @@ import type { HeatmapData, QuizSettings } from '../types';
 import {
   classifyCellMastery,
   getCellWeight,
+  getDailyReviewCells,
   recordAttempt,
 } from '../utils/heatmapStorage';
 import {
+  generateEarToFretboardQuestion,
   generateFindNoteQuestion,
+  generateGuideToneDrillQuestion,
+  generateIntervalHuntQuestion,
   generateNameNoteQuestion,
   generateOctaveHuntQuestion,
 } from '../utils/questionGenerator';
@@ -113,5 +117,49 @@ describe('Quiz overlay solver', () => {
     );
     expect(heatOverlay.markers).toHaveLength(1);
     expect(heatOverlay.markers[0].role).toBe('heat-good');
+  });
+
+  it('generates and solves overlays for interval-hunt, ear-to-fretboard, guide-tone-drill & daily review', () => {
+    const qInt = generateIntervalHuntQuestion({
+      fretWindow: [4, 9],
+      rootStrings: [0, 1],
+      intervals: [3, 4, 7],
+    });
+    expect(qInt.validTargets.length).toBeGreaterThan(0);
+    for (const t of qInt.validTargets) {
+      expect(getPitchClass(t.stringIndex, t.fret)).toBe(qInt.targetPc);
+    }
+    const intOverlayHidden = solveQuizOverlay(BASE_SETTINGS, qInt, null, false, {}, false);
+    expect(intOverlayHidden.markers).toHaveLength(1);
+    expect(intOverlayHidden.markers[0].role).toBe('root');
+    const intOverlayRevealed = solveQuizOverlay(BASE_SETTINGS, qInt, null, false, {}, true);
+    expect(intOverlayRevealed.markers.length).toBe(1 + qInt.validTargets.length);
+
+    const qEar = generateEarToFretboardQuestion({
+      keyRootPc: 9,
+      scaleMode: 'minor',
+      fretWindow: [5, 8],
+    });
+    expect(qEar.targetFret).toBeGreaterThanOrEqual(5);
+    expect(qEar.targetFret).toBeLessThanOrEqual(8);
+    const earRevealed = solveQuizOverlay(BASE_SETTINGS, qEar, null, false, {}, true);
+    expect(earRevealed.markers.some((m) => m.role === 'correct')).toBe(true);
+
+    const qGuide = generateGuideToneDrillQuestion({
+      fretWindow: [5, 8],
+      chords: [{ label: 'F#7', rootPc: 6, quality: '7' }],
+    });
+    expect(qGuide.targetIntervalLabel).toBe('3');
+    expect(qGuide.targetPc).toBe(10); // A#
+    expect(qGuide.validTargets.length).toBeGreaterThan(0);
+    const guideRevealed = solveQuizOverlay(BASE_SETTINGS, qGuide, null, false, {}, true);
+    expect(guideRevealed.markers.some((m) => m.role === 'correct')).toBe(true);
+
+    let hm: HeatmapData = {};
+    hm = recordAttempt(hm, 0, 5, false, 4500, 100);
+    hm = recordAttempt(hm, 1, 7, true, 1100, 200);
+    const review = getDailyReviewCells(hm, 7);
+    expect(review).toHaveLength(7);
+    expect(review[0]).toEqual({ stringIndex: 0, fret: 5 });
   });
 });

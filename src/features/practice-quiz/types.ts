@@ -1,6 +1,13 @@
-import type { AccidentalMode, PitchClass } from '@/shared';
+import type { AccidentalMode, ChordQuality, PentatonicScaleMode, PitchClass } from '@/shared';
 
-export type QuizLevelId = 'find-note' | 'name-note' | 'octave-hunt' | 'heatmap';
+export type QuizLevelId =
+  | 'find-note'
+  | 'name-note'
+  | 'octave-hunt'
+  | 'interval-hunt'
+  | 'ear-to-fretboard'
+  | 'guide-tone-drill'
+  | 'heatmap';
 
 export type QuizFretPreset = '0-5' | '0-12' | '5-12' | '0-20';
 
@@ -48,7 +55,81 @@ export interface OctaveHuntQuestion {
   foundKeys: string[];
 }
 
-export type QuizQuestion = FindNoteQuestion | NameNoteQuestion | OctaveHuntQuestion;
+export interface IntervalHuntQuestion {
+  kind: 'interval-hunt';
+  rootString: number;
+  rootFret: number;
+  rootPc: PitchClass;
+  rootName: string;
+  targetIntervalSemitones: number;
+  targetIntervalLabel: string;
+  targetPc: PitchClass;
+  targetName: string;
+  fretWindow: [number, number];
+  validTargets: Array<{ stringIndex: number; fret: number }>;
+}
+
+export interface EarToFretboardQuestion {
+  kind: 'ear-to-fretboard';
+  keyRootPc: PitchClass;
+  chordQuality: ChordQuality;
+  scaleMode: PentatonicScaleMode;
+  fretWindow: [number, number];
+  targetString: number;
+  targetFret: number;
+  targetPc: PitchClass;
+  targetName: string;
+  targetIntervalLabel: string;
+  boxPositions: Array<{ stringIndex: number; fret: number }>;
+}
+
+export interface GuideToneDrillQuestion {
+  kind: 'guide-tone-drill';
+  chordLabel: string;
+  chordRootPc: PitchClass;
+  chordQuality: ChordQuality;
+  targetIntervalSemitones: 3 | 4;
+  targetIntervalLabel: 'b3' | '3';
+  targetPc: PitchClass;
+  targetName: string;
+  fretWindow: [number, number];
+  validTargets: Array<{ stringIndex: number; fret: number }>;
+  timeLimitMs: number;
+}
+
+export interface IntervalHuntOptions {
+  fretWindow?: [number, number];
+  rootStrings?: number[];
+  intervals?: number[];
+  accidentalMode?: AccidentalMode;
+  prevKey?: string;
+}
+
+export interface EarToFretboardOptions {
+  keyRootPc?: PitchClass;
+  chordQuality?: ChordQuality;
+  scaleMode?: PentatonicScaleMode;
+  fretWindow?: [number, number];
+  extraIntervals?: number[];
+  accidentalMode?: AccidentalMode;
+  prevKey?: string;
+}
+
+export interface GuideToneDrillOptions {
+  fretWindow?: [number, number];
+  chords?: Array<{ label: string; rootPc: PitchClass; quality: ChordQuality }>;
+  timeLimitMs?: number;
+  accidentalMode?: AccidentalMode;
+  prevChordLabel?: string;
+}
+
+export type QuizQuestion =
+  | FindNoteQuestion
+  | NameNoteQuestion
+  | OctaveHuntQuestion
+  | IntervalHuntQuestion
+  | EarToFretboardQuestion
+  | GuideToneDrillQuestion;
 
 export type QuizFeedback = {
   type: 'correct' | 'wrong';

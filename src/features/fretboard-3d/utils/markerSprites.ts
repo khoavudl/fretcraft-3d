@@ -14,6 +14,7 @@ const ROLE_COLORS: Record<MarkerRole, { fill: string; ring: string; text: string
   root: { fill: '#E59A3C', ring: '#FFF0D4', text: '#1A130C' },
   chord: { fill: '#4FA3A5', ring: '#CFF5F5', text: '#0B1B1C' },
   scale: { fill: '#6D9E5B', ring: '#D8F0CE', text: '#0F1A0C' },
+  color: { fill: '#261E34', ring: '#B78AF0', text: '#F1E6FF' },
   slide: { fill: '#D96B52', ring: '#FFD6CC', text: '#1C0D0A' },
   natural: { fill: '#C9A97E', ring: '#F6E8D4', text: '#1C140C' },
   prompt: { fill: '#F0B44C', ring: '#FFF3D1', text: '#1A120A' },
@@ -217,7 +218,9 @@ export class OverlayRenderer {
     for (const marker of overlay.markers) {
       const cx = marker.fret === 0 ? fretX(0) - 0.095 : fretCellCenterX(marker.fret);
       const cz = stringZ(marker.stringIndex, cx);
-      const radius = puckScaleByFret(marker.fret) * (marker.isGhost ? 0.84 : 1);
+      const radius =
+        puckScaleByFret(marker.fret) *
+        (marker.isGhost ? 0.84 : marker.role === 'color' ? 0.9 : 1);
 
       const palette = ROLE_COLORS[marker.role];
       const fill = marker.groupColor ?? palette.fill;

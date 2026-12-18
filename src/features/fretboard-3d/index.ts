@@ -1,2 +1,2 @@
 export { FretboardCanvas, type FretboardCanvasProps } from './components/FretboardCanvas';
-export { GuitarSceneManager } from './services/GuitarSceneManager';
+export { GuitarSceneManager, type StudioTheme } from './services/GuitarSceneManager';

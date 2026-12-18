@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  BODY_JOIN_FRET,
   CameraPreset,
+  ChordQuality,
   FretboardOverlay,
   LabelMode,
   TabBeatVfxPayload,
@@ -11,6 +13,18 @@ import {
   fretX,
   stringZ,
 } from '@/shared';
+
+export type StudioTheme = 'loft' | 'stage';
+
+interface SoundRipple {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  age: number;
+  duration: number;
+  startScale: number;
+  endScale: number;
+  baseOpacity: number;
+}
 import { GuitarRig, buildAcousticGuitarRig } from '../utils/guitarGeometry';
 import { CapoRenderer } from '../utils/capoMesh';
 import { OverlayRenderer } from '../utils/markerSprites';
@@ -78,14 +92,23 @@ export class GuitarSceneManager {
   private activePointers = new Set<number>();
   private hadMultiTouch = false;
   private sceneFog: THREE.FogExp2;
+  private studioTheme: StudioTheme = 'loft';
+  private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
+  private warmFillLight!: THREE.PointLight;
+  private moodTargetColor = new THREE.Color(0xe59a3c);
+  private studioFloor!: THREE.Mesh;
+  private rippleGroup = new THREE.Group();
+  private rippleGeo = new THREE.RingGeometry(0.46, 0.54, 48);
+  private ripples: SoundRipple[] = [];
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x12100e);
-    this.sceneFog = new THREE.FogExp2(0x12100e, 0.045);
+    this.scene.background = new THREE.Color(0xf4ede2);
+    this.sceneFog = new THREE.FogExp2(0xf4ede2, 0.022);
     this.scene.fog = this.sceneFog;
 
     const width = container.clientWidth || window.innerWidth;
@@ -101,10 +124,22 @@ export class GuitarSceneManager {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
 
     this.setupLighting();
+
+    const floorGeo = new THREE.PlaneGeometry(42, 28);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0xf4ede2,
+      roughness: 0.96,
+      metalness: 0.0,
+    });
+    this.studioFloor = new THREE.Mesh(floorGeo, floorMat);
+    this.studioFloor.rotation.x = -Math.PI / 2;
+    this.studioFloor.position.set(0.8, -1.18, 0);
+    this.studioFloor.receiveShadow = true;
+    this.scene.add(this.studioFloor);
 
     this.rig = buildAcousticGuitarRig();
     this.scene.add(this.rig.rootGroup);
@@ -118,6 +153,8 @@ export class GuitarSceneManager {
 
     this.tabVfx = new TabVfxEngine();
     this.scene.add(this.tabVfx.group);
+
+    this.scene.add(this.rippleGroup);
 
     // Subtle hover highlight ring
     const ringGeo = new THREE.RingGeometry(0.025, 0.036, 24);
@@ -203,34 +240,111 @@ export class GuitarSceneManager {
   private syncViewportCameraLimits(width: number, height: number): void {
     const scale = this.computeAspectScale(width, height);
     this.controls.maxDistance = Math.max(8.5, 8.5 * scale * 1.25);
-    this.sceneFog.density = 0.045 / scale;
+    const baseDensity = this.studioTheme === 'loft' ? 0.022 : 0.045;
+    this.sceneFog.density = baseDensity / scale;
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xffe8cc, 0x1b1512, 0.85);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xfff4e2, 0xd8c8b4, 1.12);
+    this.scene.add(this.hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.2);
-    keyLight.position.set(-1.2, 5.5, 2.8);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 14;
-    keyLight.shadow.camera.left = -5;
-    keyLight.shadow.camera.right = 5;
-    keyLight.shadow.camera.top = 3;
-    keyLight.shadow.camera.bottom = -3;
-    keyLight.shadow.bias = -0.0005;
-    this.scene.add(keyLight);
+    this.keyLight = new THREE.DirectionalLight(0xfff3df, 2.15);
+    this.keyLight.position.set(-1.2, 5.5, 2.8);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 1;
+    this.keyLight.shadow.camera.far = 14;
+    this.keyLight.shadow.camera.left = -5;
+    this.keyLight.shadow.camera.right = 5;
+    this.keyLight.shadow.camera.top = 3;
+    this.keyLight.shadow.camera.bottom = -3;
+    this.keyLight.shadow.bias = -0.0005;
+    this.scene.add(this.keyLight);
 
     // Cool rim light for crisp specular highlights on nickel frets & bronze strings
-    const rimLight = new THREE.DirectionalLight(0xc2dcff, 0.95);
+    const rimLight = new THREE.DirectionalLight(0xc8e0ff, 0.9);
     rimLight.position.set(3.0, 2.2, -3.5);
     this.scene.add(rimLight);
 
-    const warmFill = new THREE.PointLight(0xe59a3c, 0.65, 10);
-    warmFill.position.set(-2.5, 1.2, 2.2);
-    this.scene.add(warmFill);
+    this.warmFillLight = new THREE.PointLight(0xe59a3c, 0.72, 11);
+    this.warmFillLight.position.set(-2.5, 1.2, 2.2);
+    this.scene.add(this.warmFillLight);
+  }
+
+  public setStudioTheme(theme: StudioTheme): void {
+    this.studioTheme = theme;
+    const isLoft = theme === 'loft';
+    const bgHex = isLoft ? 0xf4ede2 : 0x12100e;
+    this.scene.background = new THREE.Color(bgHex);
+    this.sceneFog.color.setHex(bgHex);
+
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    const scale = this.computeAspectScale(width, height);
+    this.sceneFog.density = (isLoft ? 0.022 : 0.045) / scale;
+
+    this.hemiLight.color.setHex(isLoft ? 0xfff4e2 : 0xffe8cc);
+    this.hemiLight.groundColor.setHex(isLoft ? 0xd8c8b4 : 0x1b1512);
+    this.hemiLight.intensity = isLoft ? 1.12 : 0.85;
+    this.studioFloor.visible = isLoft;
+    this.renderer.toneMappingExposure = isLoft ? 1.15 : 1.12;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.requestRender();
+  }
+
+  public setChordMood(quality: ChordQuality | null): void {
+    if (quality === 'major' || quality === 'maj7') {
+      this.moodTargetColor.setHex(0xffc663);
+    } else if (quality === 'minor' || quality === 'm7') {
+      this.moodTargetColor.setHex(0x4eb8cc);
+    } else if (quality === '7') {
+      this.moodTargetColor.setHex(0xf07855);
+    } else {
+      this.moodTargetColor.setHex(0xe59a3c);
+    }
+    this.requestRender();
+  }
+
+  public pulseSoundwave(
+    colorHex: number = 0xe59a3c,
+    intensity: number = 1,
+    origin?: { x: number; y: number; z: number },
+  ): void {
+    if (this.ripples.length >= 8) {
+      const oldest = this.ripples.shift()!;
+      this.rippleGroup.remove(oldest.mesh);
+      oldest.material.dispose();
+    }
+    const baseOpacity = Math.min(0.6, 0.34 * intensity);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: baseOpacity,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.rippleGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    if (origin) {
+      mesh.position.set(origin.x, origin.y, origin.z);
+    } else {
+      const soundholeX = fretX(BODY_JOIN_FRET) + 1.46;
+      mesh.position.set(soundholeX, 0.014, 0);
+    }
+    const startScale = origin ? 0.08 : 0.95;
+    const endScale = origin ? 0.42 : 2.35 + intensity * 0.45;
+    mesh.scale.setScalar(startScale);
+    this.rippleGroup.add(mesh);
+    this.ripples.push({
+      mesh,
+      material: mat,
+      age: 0,
+      duration: origin ? 0.52 : 0.88,
+      startScale,
+      endScale,
+      baseOpacity,
+    });
+    this.requestRender();
   }
 
   private bindEvents(): void {
@@ -515,6 +629,9 @@ export class GuitarSceneManager {
 
   public vibrateString(stringIndex: number, fret: number): void {
     this.applyStringEffect(stringIndex, fret);
+    const x = fret === 0 ? fretX(0) - 0.095 : fretCellCenterX(fret);
+    const z = stringZ(stringIndex, x);
+    this.pulseSoundwave(0xe59a3c, 0.85, { x, y: 0.044, z });
   }
 
   public applyStringEffect(
@@ -649,6 +766,34 @@ export class GuitarSceneManager {
     this.tabVfx.update(dt, this.rig.strings);
     const stringsActive = this.updateStrings(dt);
     const controlsMoved = this.controls.update();
+
+    // Smoothly shift mood fill light color
+    let moodChanging = false;
+    if (
+      Math.abs(this.warmFillLight.color.r - this.moodTargetColor.r) > 0.004 ||
+      Math.abs(this.warmFillLight.color.g - this.moodTargetColor.g) > 0.004 ||
+      Math.abs(this.warmFillLight.color.b - this.moodTargetColor.b) > 0.004
+    ) {
+      this.warmFillLight.color.lerp(this.moodTargetColor, 1 - Math.exp(-dt * 4.5));
+      moodChanging = true;
+    }
+
+    // Update soundwave ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.age += dt;
+      const t = rp.age / rp.duration;
+      if (t >= 1) {
+        this.rippleGroup.remove(rp.mesh);
+        rp.material.dispose();
+        this.ripples.splice(i, 1);
+      } else {
+        const eased = 1 - Math.pow(1 - t, 2.2);
+        rp.mesh.scale.setScalar(rp.startScale + (rp.endScale - rp.startScale) * eased);
+        rp.material.opacity = rp.baseOpacity * (1 - t);
+      }
+    }
+
     this.renderer.render(this.scene, this.camera);
 
     const shouldContinue =
@@ -656,6 +801,8 @@ export class GuitarSceneManager {
       this.transitionTarget !== null ||
       stringsActive ||
       this.tabVfx.hasActiveAnimations() ||
+      this.ripples.length > 0 ||
+      moodChanging ||
       controlsMoved;
 
     if (shouldContinue) {
@@ -674,6 +821,14 @@ export class GuitarSceneManager {
     this.overlayRenderer.clear();
     this.tabVfx.dispose();
     this.rig.dispose();
+    for (const rp of this.ripples) {
+      this.rippleGroup.remove(rp.mesh);
+      rp.material.dispose();
+    }
+    this.ripples = [];
+    this.rippleGeo.dispose();
+    this.studioFloor.geometry.dispose();
+    (this.studioFloor.material as THREE.Material).dispose();
     this.hoverRing.geometry.dispose();
     (this.hoverRing.material as THREE.Material).dispose();
     this.renderer.dispose();

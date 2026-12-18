@@ -81,13 +81,16 @@ export function QuizDock(props: QuizDockProps) {
         </>
       );
     }
-    return (
-      <>
-        Tìm thêm <strong className="quiz-em">{question.targetGoal}</strong> vị trí nốt{' '}
-        <strong className="quiz-em">{question.targetName}</strong> ({question.foundKeys.length}/
-        {question.targetGoal})
-      </>
-    );
+    if (question.kind === 'octave-hunt') {
+      return (
+        <>
+          Tìm thêm <strong className="quiz-em">{question.targetGoal}</strong> vị trí nốt{' '}
+          <strong className="quiz-em">{question.targetName}</strong> ({question.foundKeys.length}/
+          {question.targetGoal})
+        </>
+      );
+    }
+    return null;
   };
 
   return (
@@ -107,7 +110,7 @@ export function QuizDock(props: QuizDockProps) {
               {feedback.message}
             </span>
           ) : (
-            <NoteLegend appMode="quiz" stage="naturals" quizLevel={settings.level} />
+            <NoteLegend appMode="path" stage="naturals" />
           )}
         </div>
 

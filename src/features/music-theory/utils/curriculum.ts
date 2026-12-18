@@ -73,7 +73,11 @@ export function getTheoryTip(state: LearningState): string {
       if (state.voicingGroup === '4-string-drop2') {
         return `${rootName} (Drop-2): Giữ bass dây 6 và quãng 3–7–5 ở giữa, rất thoáng tai.`;
       }
-      return `${rootName} (Triad đảo ${state.triadInversion + 1}): 3 nốt lõi R–3–5 trên 3 dây trên.`;
+      const setLabel = state.triadStringSet ?? '3-2-1';
+      if (state.triadInversion === 'ALL') {
+        return `${rootName} (Triad cả 3 thế đảo · bộ dây ${setLabel}): Thấy trọn đường nối R–3–5 dọc cần đàn.`;
+      }
+      return `${rootName} (Triad đảo ${state.triadInversion + 1} · bộ dây ${setLabel}): 3 nốt lõi R–3–5.`;
     }
 
     case 'caged-penta': {

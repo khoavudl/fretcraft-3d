@@ -176,11 +176,12 @@ export function getLinkedBoxesPositions(
   const minorRoot = getRelativeMinorRoot(rootPc, mode);
   const [b1, b2] = pair.split('+').map(Number) as [PentatonicBox, PentatonicBox];
 
-  // For 5+1, Box 5 [-3..0] sits directly below Box 1 [0..3]
+  // For 5+1, Box 5 [-3..0] sits directly below Box 1 [0..3].
+  // For 4+5, Box 4 [7..10] connects upward to Box 5 shifted +12 [9..12].
   const rawOffsets1 = PENTATONIC_BOX_OFFSETS[b1];
-  const rawOffsets2 =
-    pair === '5+1'
-      ? PENTATONIC_BOX_OFFSETS[b2]
+  const rawOffsets2: readonly [number, number][] =
+    pair === '4+5'
+      ? PENTATONIC_BOX_OFFSETS[b2].map(([a, b]) => [a + 12, b + 12] as [number, number])
       : PENTATONIC_BOX_OFFSETS[b2];
 
   const allOffsets = [...rawOffsets1.flat(), ...rawOffsets2.flat()];

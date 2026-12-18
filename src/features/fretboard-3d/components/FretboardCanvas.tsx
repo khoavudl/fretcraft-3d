@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import type { CameraPreset, FretboardOverlay, LabelMode } from '@/shared';
-import { GuitarSceneManager } from '../services/GuitarSceneManager';
+import { GuitarSceneManager, type StudioTheme } from '../services/GuitarSceneManager';
 
 export interface FretboardCanvasProps {
   overlay: FretboardOverlay;
   labelMode: LabelMode;
   cameraPreset: CameraPreset;
+  studioTheme?: StudioTheme;
   capoFret?: number;
   followHand?: boolean;
   onFretClick: (stringIndex: number, fret: number) => void;
@@ -18,6 +19,7 @@ export function FretboardCanvas({
   overlay,
   labelMode,
   cameraPreset,
+  studioTheme = 'loft',
   capoFret = 0,
   followHand = false,
   onFretClick,
@@ -59,6 +61,10 @@ export function FretboardCanvas({
   useEffect(() => {
     managerRef.current?.setCameraPreset(cameraPreset);
   }, [cameraPreset]);
+
+  useEffect(() => {
+    managerRef.current?.setStudioTheme(studioTheme);
+  }, [studioTheme]);
 
   useEffect(() => {
     managerRef.current?.setFollowHand(Boolean(followHand));

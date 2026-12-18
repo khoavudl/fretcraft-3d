@@ -38,7 +38,7 @@ class AcousticSynthEngine {
   private samplesPreloading = false;
   private synthCache = new Map<string, AudioBuffer>();
   private activeVoices = new Map<number, ActiveVoice>();
-  private scheduledTimers: number[] = [];
+  private scheduledTimers: ReturnType<typeof setTimeout>[] = [];
   private roundRobinCounter = 0;
   private squeakBuffer: AudioBuffer | null = null;
   private externalSqueakBuffers = new WeakMap<AudioContext, AudioBuffer>();
@@ -287,12 +287,17 @@ class AcousticSynthEngine {
     return buffer;
   }
 
-  public pluck(stringIndex: number, fret: number, velocity: number = 0.85): void {
+  public pluck(
+    stringIndex: number,
+    fret: number,
+    velocity: number = 0.85,
+    voiceChannel: number = stringIndex,
+  ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.dryBus) return;
 
     const now = ctx.currentTime;
-    const existing = this.activeVoices.get(stringIndex);
+    const existing = this.activeVoices.get(voiceChannel);
     if (existing) {
       try {
         existing.gain.gain.cancelScheduledValues(now);
@@ -344,10 +349,10 @@ class AcousticSynthEngine {
     panner.connect(this.dryBus);
     source.start(now);
 
-    this.activeVoices.set(stringIndex, { source, gain });
+    this.activeVoices.set(voiceChannel, { source, gain });
     source.onended = () => {
-      if (this.activeVoices.get(stringIndex)?.source === source) {
-        this.activeVoices.delete(stringIndex);
+      if (this.activeVoices.get(voiceChannel)?.source === source) {
+        this.activeVoices.delete(voiceChannel);
       }
     };
   }
@@ -407,9 +412,26 @@ class AcousticSynthEngine {
 
   public clearScheduled(): void {
     for (const id of this.scheduledTimers) {
-      window.clearTimeout(id);
+      globalThis.clearTimeout(id);
     }
     this.scheduledTimers = [];
+  }
+
+  public playMetronomeClick(accent: boolean, volume: number = 0.28): void {
+    const ctx = this.ensureContext(false);
+    if (!ctx || !this.dryBus) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(accent ? 1000 : 760, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(Math.max(0.02, Math.min(0.6, volume)), now + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+    osc.connect(gain);
+    gain.connect(this.dryBus);
+    osc.start(now);
+    osc.stop(now + 0.032);
   }
 
   public strum(
@@ -417,14 +439,20 @@ class AcousticSynthEngine {
     options?: {
       direction?: 'down' | 'up';
       spreadMs?: number;
+      velocityScale?: number;
+      clearExisting?: boolean;
       onNotePluck?: (ev: PluckEvent) => void;
     },
   ): void {
-    this.clearScheduled();
+    if (typeof window === 'undefined') return;
+    if (options?.clearExisting !== false) {
+      this.clearScheduled();
+    }
     if (notes.length === 0) return;
 
     const direction = options?.direction ?? 'down';
     const spreadMs = options?.spreadMs ?? 36;
+    const velocityScale = options?.velocityScale ?? 1;
     const ordered = [...notes].sort((a, b) =>
       direction === 'down'
         ? a.stringIndex - b.stringIndex
@@ -434,8 +462,8 @@ class AcousticSynthEngine {
     ordered.forEach((ev, idx) => {
       const humanJitter = idx === 0 ? 0 : (Math.random() - 0.5) * 7;
       const delay = Math.max(0, idx * spreadMs + humanJitter);
-      const velocity = 0.88 - idx * 0.035 + (Math.random() - 0.5) * 0.04;
-      const timer = window.setTimeout(() => {
+      const velocity = (0.88 - idx * 0.035 + (Math.random() - 0.5) * 0.04) * velocityScale;
+      const timer = globalThis.setTimeout(() => {
         this.pluck(ev.stringIndex, ev.fret, velocity);
         options?.onNotePluck?.(ev);
       }, delay);
@@ -447,12 +475,16 @@ class AcousticSynthEngine {
     notes: PluckEvent[],
     options?: {
       stepMs?: number;
+      velocityScale?: number;
+      clearExisting?: boolean;
       onNotePluck?: (ev: PluckEvent) => void;
     },
   ): void {
     this.strum(notes, {
       direction: 'down',
       spreadMs: options?.stepMs ?? 215,
+      velocityScale: options?.velocityScale,
+      clearExisting: options?.clearExisting,
       onNotePluck: options?.onNotePluck,
     });
   }

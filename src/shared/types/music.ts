@@ -1,4 +1,4 @@
-export type AppMode = 'explore' | 'quiz' | 'tab';
+export type AppMode = 'tab' | 'path' | 'jam' | 'lookup';
 
 export type NoteTechnique =
   | 'normal'
@@ -34,6 +34,12 @@ export type VoicingGroup =
 
 export type TriadInversion = 0 | 1 | 2;
 
+export type TriadStringSet = '3-2-1' | '4-3-2' | '5-4-3';
+
+export type TriadInversionSelection = TriadInversion | 'ALL';
+
+export type ColorToneLayer = 'none' | 'blues' | 'aeolian' | 'dorian' | 'mixolydian';
+
 export type PentatonicBox = 1 | 2 | 3 | 4 | 5;
 
 export type PentatonicScaleMode = 'minor' | 'major';
@@ -46,6 +52,7 @@ export type MarkerRole =
   | 'root'
   | 'chord'
   | 'scale'
+  | 'color'
   | 'slide'
   | 'natural'
   | 'prompt'
@@ -109,13 +116,15 @@ export interface LearningState {
   naturalsOnly: boolean;
   showOctaveLinks: boolean;
   voicingGroup: VoicingGroup;
-  triadInversion: TriadInversion;
+  triadInversion: TriadInversionSelection;
+  triadStringSet?: TriadStringSet;
   cagedSelection: 'ALL' | CagedLetter;
   pentatonicMode: PentatonicScaleMode;
   pentatonicBox: 'ALL' | PentatonicBox;
   showCagedOnPenta: boolean;
   combinedMode: CombinedMode;
   showChordTonesInCombined: boolean;
+  colorTones?: ColorToneLayer;
   hudHidden: boolean;
 }
 

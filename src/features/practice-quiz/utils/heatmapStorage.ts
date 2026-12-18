@@ -90,3 +90,62 @@ export function getCellWeight(stat?: CellStat): number {
   if (tier === 'heat-mid') return 2.2;
   return 0.65;
 }
+
+export function getDailyReviewCells(
+  heatmap: HeatmapData,
+  count: number = 7,
+): Array<{ stringIndex: number; fret: number }> {
+  const ranked = Object.entries(heatmap)
+    .filter(([, stat]) => stat.attempts > 0)
+    .map(([key, stat]) => {
+      const [sStr, fStr] = key.split(':');
+      return {
+        stringIndex: Number(sStr),
+        fret: Number(fStr),
+        weight: getCellWeight(stat),
+        lastSeen: stat.lastSeen,
+      };
+    })
+    .filter(
+      (item) =>
+        Number.isInteger(item.stringIndex) &&
+        Number.isInteger(item.fret) &&
+        item.stringIndex >= 0 &&
+        item.stringIndex <= 5 &&
+        item.fret >= 0 &&
+        item.fret <= 20,
+    )
+    .sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.lastSeen - b.lastSeen));
+
+  const picked: Array<{ stringIndex: number; fret: number }> = [];
+  const seen = new Set<string>();
+  for (const item of ranked) {
+    if (picked.length >= count) break;
+    const k = cellKey(item.stringIndex, item.fret);
+    if (!seen.has(k)) {
+      seen.add(k);
+      picked.push({ stringIndex: item.stringIndex, fret: item.fret });
+    }
+  }
+
+  const fallbackCells: Array<[number, number]> = [
+    [0, 1],
+    [0, 3],
+    [0, 5],
+    [0, 8],
+    [1, 2],
+    [1, 3],
+    [1, 5],
+    [1, 7],
+  ];
+  for (const [s, f] of fallbackCells) {
+    if (picked.length >= count) break;
+    const k = cellKey(s, f);
+    if (!seen.has(k)) {
+      seen.add(k);
+      picked.push({ stringIndex: s, fret: f });
+    }
+  }
+
+  return picked;
+}

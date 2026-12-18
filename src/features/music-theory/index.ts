@@ -16,7 +16,12 @@ export {
   getCagedInstances,
   type CagedInstance,
 } from './utils/caged';
-export { getVoicingInstance, type VoicingInstance } from './utils/voicings';
+export {
+  TRIAD_STRING_SET_INDICES,
+  getVoicingInstance,
+  getTriadInstances,
+  type VoicingInstance,
+} from './utils/voicings';
 export {
   MINOR_PENTATONIC_INTERVALS,
   MAJOR_PENTATONIC_INTERVALS,
@@ -28,4 +33,10 @@ export {
   getLinkedBoxesPositions,
 } from './utils/pentatonic';
 export { CURRICULUM_STAGES, getTheoryTip, type StageDefinition } from './utils/curriculum';
-export { solveFretboardOverlay } from './services/fretboardSolver';
+export {
+  COLOR_TONE_INTERVALS,
+  solveFretboardOverlay,
+  solveJamOverlay,
+  type ActiveChordTarget,
+  type JamOverlayParams,
+} from './services/fretboardSolver';

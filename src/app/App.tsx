@@ -3,10 +3,15 @@ import { Focus } from 'lucide-react';
 import { FretboardCanvas } from '@/features/fretboard-3d';
 import {
   ControlDock,
+  JamDock,
   TopNavBar,
   useLearningState,
 } from '@/features/learning-hud';
-import { QuizDock, usePracticeQuiz } from '@/features/practice-quiz';
+import {
+  LessonRunner,
+  PathMapView,
+  useLearningPath,
+} from '@/features/learning-path';
 import {
   CountInOverlay,
   LiveChordCard,
@@ -181,7 +186,6 @@ export function App() {
   const [tabCapoFret, setTabCapoFret] = useState(0);
   const [followHand, setFollowHand] = useState(false);
   const spaceOverrideRef = useRef<(() => void) | null>(null);
-  const quizReplayRef = useRef<(() => void) | null>(null);
 
   const handleLayoutModeChange = useCallback((mode: TabLayoutMode) => {
     if (lastLayoutModeRef.current === mode) return;
@@ -206,15 +210,18 @@ export function App() {
   }, []);
 
   const learning = useLearningState({
-    isExploreActive: appMode === 'explore',
+    isJamActive: appMode === 'jam',
+    isLookupActive: appMode === 'lookup',
     onSpaceOverride: () => {
-      if (appMode === 'quiz') quizReplayRef.current?.();
-      else if (appMode === 'tab') spaceOverrideRef.current?.();
+      if (appMode === 'tab') spaceOverrideRef.current?.();
     },
   });
 
-  const quiz = usePracticeQuiz(appMode === 'quiz', learning.vibrateString);
-  quizReplayRef.current = quiz.replayQuestionAudio;
+  const learningPath = useLearningPath({
+    isActive: appMode === 'path',
+    onVibrateString: learning.vibrateString,
+    onForceCameraPreset: learning.setCameraPreset,
+  });
 
   const startDragResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -237,18 +244,46 @@ export function App() {
   }, []);
 
   const activeOverlay =
-    appMode === 'quiz'
-      ? quiz.overlay
+    appMode === 'path'
+      ? learningPath.overlay
       : appMode === 'tab'
         ? EMPTY_TAB_OVERLAY
         : learning.overlay;
-  const activeLabelMode = appMode === 'explore' ? learning.state.labelMode : 'note';
+  const activeLabelMode =
+    appMode === 'jam'
+      ? learning.state.labelMode === 'finger'
+        ? 'note'
+        : learning.state.labelMode
+      : appMode === 'lookup'
+        ? learning.state.labelMode
+        : appMode === 'path' && learningPath.step === 'concept' && learningPath.session?.kind === 'lesson'
+          ? learningPath.session.lesson.concept.overlayState.labelMode ?? 'note'
+          : 'note';
   const activeFretClick =
-    appMode === 'quiz' ? quiz.handleFretClick : learning.handleFretClick;
+    appMode === 'path' ? learningPath.handleFretClick : learning.handleFretClick;
   const activeReadout = learning.hoveredInfo ?? learning.lastPlucked;
 
+  const activeSessionTitle = learningPath.session
+    ? learningPath.session.kind === 'lesson'
+      ? learningPath.session.lesson.title
+      : learningPath.session.title
+    : '';
+  const activeSessionSubtitle = learningPath.session
+    ? learningPath.session.kind === 'lesson'
+      ? learningPath.session.lesson.subtitle
+      : learningPath.session.drill.instruction
+    : '';
+  const activeDrillConfig = learningPath.session
+    ? learningPath.session.kind === 'lesson'
+      ? learningPath.session.lesson.drill
+      : learningPath.session.drill
+    : null;
+
   return (
-    <main className={`app-shell ${appMode === 'tab' ? 'is-split' : ''}`}>
+    <main
+      className={`app-shell ${appMode === 'tab' ? 'is-split' : ''}`}
+      data-theme={learning.studioTheme}
+    >
       <div
         className="guitar-stage-pane"
         style={appMode === 'tab' ? { height: `${splitPct}%` } : undefined}
@@ -257,10 +292,15 @@ export function App() {
           overlay={activeOverlay}
           labelMode={activeLabelMode}
           cameraPreset={learning.state.cameraPreset}
+          studioTheme={learning.studioTheme}
           capoFret={appMode === 'tab' ? tabCapoFret : 0}
           followHand={appMode === 'tab' && followHand}
           onFretClick={activeFretClick}
-          onFretHover={appMode === 'explore' ? learning.handleFretHover : undefined}
+          onFretHover={
+            appMode === 'jam' || appMode === 'lookup'
+              ? learning.handleFretHover
+              : undefined
+          }
           onFollowHandAutoPause={() => setFollowHand(false)}
           onSceneReady={learning.handleSceneReady}
         />
@@ -268,17 +308,95 @@ export function App() {
         <TopNavBar
           appMode={appMode}
           stage={learning.state.stage}
-          quizLevel={quiz.settings.level}
           cameraPreset={learning.state.cameraPreset}
+          studioTheme={learning.studioTheme}
           hudHidden={learning.state.hudHidden}
           onSelectAppMode={handleSelectAppMode}
           onSelectStage={learning.setStage}
-          onSelectQuizLevel={quiz.setLevel}
           onSelectCamera={learning.setCameraPreset}
+          onToggleStudioTheme={learning.toggleStudioTheme}
           onToggleHud={learning.toggleHudHidden}
         />
 
-        {!learning.state.hudHidden && appMode === 'explore' && (
+        {!learning.state.hudHidden &&
+          appMode === 'jam' &&
+          learning.jamLoopPlaying &&
+          learning.jamTick && (
+            <div
+              className={`jam-stage-hero is-${learning.jamTick.currentChord.quality}`}
+              aria-live="polite"
+            >
+              <div className="jam-hero-chord-row">
+                <span className="jam-hero-chord">
+                  {learning.jamTick.isCountIn
+                    ? `${learning.jamTick.beatInBar + 1}`
+                    : learning.jamTick.currentChord.label}
+                </span>
+                {!learning.jamTick.isCountIn && (
+                  <span className="jam-hero-next">
+                    → {learning.jamTick.nextChord.label}
+                  </span>
+                )}
+              </div>
+              <div
+                className={`jam-eq-bars ${learning.jamTick.beatInBar % 2 === 0 ? 'is-kick' : 'is-snare'}`}
+                aria-hidden="true"
+              >
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+              </div>
+            </div>
+          )}
+
+        {!learning.state.hudHidden && appMode === 'jam' && (
+          <div className="bottom-hud-stack">
+            <JamDock
+              subMode={learning.jamSubMode}
+              activeExerciseId={learning.activeJamExerciseId}
+              loopPlaying={learning.jamLoopPlaying}
+              presetId={learning.jamPresetId}
+              bpm={learning.jamBpm}
+              style={learning.jamStyle}
+              positionLock={learning.jamPositionLock}
+              fretWindow={learning.jamFretWindow}
+              colorTones={learning.state.colorTones ?? 'none'}
+              labelMode={
+                learning.state.labelMode === 'finger' ? 'note' : learning.state.labelMode
+              }
+              tick={learning.jamTick}
+              barsDone={learning.jamBarsDone}
+              activeStepIndex={learning.jamActiveStepIndex}
+              leadAudioEnabled={learning.jamLeadAudioEnabled}
+              leadTone={learning.jamLeadTone}
+              rhythmEnabled={learning.jamRhythmEnabled}
+              activeNote={activeReadout}
+              onSubModeChange={learning.setJamSubMode}
+              onSelectExercise={learning.selectJamExercise}
+              onToggleLoop={learning.toggleJamLoop}
+              onSelectPreset={learning.selectJamPreset}
+              onChangeBpm={learning.changeJamBpm}
+              onChangeStyle={learning.changeJamStyle}
+              onTogglePositionLock={learning.setJamPositionLock}
+              onChangeFretWindow={learning.setJamFretWindow}
+              onColorTonesChange={learning.setColorTones}
+              onLabelModeChange={learning.setLabelMode}
+              onToggleLeadAudio={() =>
+                learning.setJamLeadAudioEnabled((prev) => !prev)
+              }
+              onLeadToneChange={learning.setJamLeadTone}
+              onToggleRhythm={learning.toggleJamRhythm}
+              onAuditionNote={learning.auditionJamNote}
+            />
+          </div>
+        )}
+
+        {!learning.state.hudHidden && appMode === 'lookup' && (
           <div className="bottom-hud-stack">
             <ControlDock
               state={learning.state}
@@ -293,38 +411,80 @@ export function App() {
               onShowOctaveLinksChange={learning.setShowOctaveLinks}
               onVoicingGroupChange={learning.setVoicingGroup}
               onTriadInversionChange={learning.setTriadInversion}
+              onTriadStringSetChange={learning.setTriadStringSet}
               onPentatonicModeChange={learning.setPentatonicMode}
               onPentatonicBoxChange={learning.setPentatonicBox}
               onShowCagedOnPentaChange={learning.setShowCagedOnPenta}
               onCombinedModeChange={learning.setCombinedMode}
               onShowChordTonesInCombinedChange={learning.setShowChordTonesInCombined}
+              onColorTonesChange={learning.setColorTones}
               onStrum={learning.triggerStrum}
               onArpeggio={learning.triggerArpeggio}
             />
           </div>
         )}
 
-        {!learning.state.hudHidden && appMode === 'quiz' && (
-          <div className="bottom-hud-stack">
-            <QuizDock
-              settings={quiz.settings}
-              question={quiz.question}
-              feedback={quiz.feedback}
-              showHint={quiz.showHint}
-              stats={quiz.stats}
-              heatmap={quiz.heatmap}
-              onAnswerPitchClass={quiz.handleAnswerPitchClass}
-              onReplayAudio={quiz.replayQuestionAudio}
-              onSkip={quiz.skipQuestion}
-              onToggleHint={quiz.toggleHint}
-              onResetHeatmap={quiz.resetHeatmap}
-              onFretPresetChange={quiz.setFretPreset}
-              onToggleString={quiz.toggleString}
-              onStringPreset={quiz.setStringPreset}
-              onNaturalsOnlyChange={quiz.setNaturalsOnly}
-            />
-          </div>
+        {!learning.state.hudHidden && appMode === 'path' && !learningPath.session && (
+          <PathMapView
+            progress={learningPath.progress}
+            summary={learningPath.summary}
+            onSelectInputMode={learningPath.setInputMode}
+            onStartLesson={learningPath.startLesson}
+            onStartDailyReview={learningPath.startDailyReview}
+            onStartSkipTest={learningPath.startUnitSkipTest}
+          />
         )}
+
+        {!learning.state.hudHidden &&
+          appMode === 'path' &&
+          learningPath.session &&
+          activeDrillConfig && (
+            <div className="bottom-hud-stack">
+              <LessonRunner
+                title={activeSessionTitle}
+                subtitle={activeSessionSubtitle}
+                isLesson={learningPath.session.kind === 'lesson'}
+                lesson={
+                  learningPath.session.kind === 'lesson'
+                    ? learningPath.session.lesson
+                    : undefined
+                }
+                drillConfig={activeDrillConfig}
+                step={learningPath.step}
+                inputMode={learningPath.progress.inputMode}
+                handsFreeSeconds={learningPath.progress.handsFreeSeconds}
+                handsFreePaused={learningPath.handsFreePaused}
+                handsFreeCountdown={learningPath.handsFreeCountdown}
+                micActive={learningPath.micActive}
+                micError={learningPath.micError}
+                micLiveNote={learningPath.micLiveNote}
+                question={learningPath.question}
+                questionIndex={learningPath.questionIndex}
+                feedback={learningPath.feedback}
+                revealAnswer={learningPath.revealAnswer}
+                jamPlaying={learningPath.jamPlaying}
+                jamBpm={learningPath.jamBpm}
+                jamTick={learningPath.jamTick}
+                jamBarsDone={learningPath.jamBarsDone}
+                drillStats={learningPath.drillStats}
+                nextLessonId={learningPath.nextLessonId}
+                onExit={learningPath.exitSession}
+                onSelectInputMode={learningPath.setInputMode}
+                onHandsFreeSecondsChange={learningPath.setHandsFreeSeconds}
+                onPlayConceptSample={learningPath.playConceptSample}
+                onStartDrill={learningPath.startDrillPhase}
+                onReplayDrillAudio={learningPath.replayDrillAudio}
+                onToggleHandsFreePause={learningPath.toggleHandsFreePause}
+                onSkipQuestion={learningPath.skipDrillQuestion}
+                onAnswerPitchClass={learningPath.handleAnswerPitchClass}
+                onAdvanceToJam={learningPath.advanceToJamStep}
+                onToggleJamLoop={learningPath.handleToggleJamLoop}
+                onChangeJamBpm={learningPath.handleChangeJamBpm}
+                onFinishToSummary={learningPath.finishLessonToSummary}
+                onStartNextLesson={learningPath.startLesson}
+              />
+            </div>
+          )}
         {!learning.state.hudHidden && appMode === 'tab' && (
           <>
             {tabHudState?.currentChord && (

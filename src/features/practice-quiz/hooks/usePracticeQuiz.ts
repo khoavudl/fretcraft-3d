@@ -127,7 +127,7 @@ export function usePracticeQuiz(
     } else if (question.kind === 'octave-hunt') {
       acousticSynth.pluck(question.anchorString, question.anchorFret);
       onVibrateString?.(question.anchorString, question.anchorFret);
-    } else {
+    } else if (question.kind === 'find-note') {
       acousticSynth.pluck(question.targetString, question.targetFret);
     }
   }, [onVibrateString, question]);

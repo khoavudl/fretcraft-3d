@@ -1,46 +1,51 @@
-import type { QuizLevelId } from '@/features/practice-quiz';
-import type { AppMode, LearningStageId } from '@/shared';
+import type { AppMode, ColorToneLayer, LearningStageId } from '@/shared';
 
 interface NoteLegendProps {
   appMode: AppMode;
   stage: LearningStageId;
-  quizLevel: QuizLevelId;
+  colorTones?: ColorToneLayer;
 }
 
-export function NoteLegend({ appMode, stage, quizLevel }: NoteLegendProps) {
-  if (appMode === 'quiz') {
+export function NoteLegend({ appMode, stage, colorTones = 'none' }: NoteLegendProps) {
+  if (appMode === 'path') {
     return (
       <div className="inline-legend" aria-label="Chú giải màu">
-        {quizLevel === 'heatmap' ? (
-          <>
-            <span className="legend-item">
-              <span className="legend-dot is-heat-good" />
-              Thuộc chắc
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot is-heat-mid" />
-              Cần ôn
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot is-heat-weak" />
-              Hay nhầm
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="legend-item">
-              <span className="legend-dot is-root" />
-              Câu hỏi
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot is-heat-good" />
-              Đúng
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot is-heat-weak" />
-              Sai
-            </span>
-          </>
+        <span className="legend-item">
+          <span className="legend-dot is-root" />
+          Chủ âm / Mục tiêu
+        </span>
+        <span className="legend-item">
+          <span className="legend-dot is-heat-good" />
+          Đúng
+        </span>
+        <span className="legend-item">
+          <span className="legend-dot is-heat-weak" />
+          Sai
+        </span>
+      </div>
+    );
+  }
+
+  if (appMode === 'jam') {
+    return (
+      <div className="inline-legend" aria-label="Chú giải màu">
+        <span className="legend-item">
+          <span className="legend-dot is-root" />
+          Chủ âm hợp âm
+        </span>
+        <span className="legend-item">
+          <span className="legend-dot is-chord" />
+          Nốt hợp âm
+        </span>
+        <span className="legend-item">
+          <span className="legend-dot is-scale" />
+          Khung thang âm
+        </span>
+        {colorTones !== 'none' && (
+          <span className="legend-item">
+            <span className="legend-dot is-color" />
+            Nốt màu
+          </span>
         )}
       </div>
     );
@@ -62,6 +67,12 @@ export function NoteLegend({ appMode, stage, quizLevel }: NoteLegendProps) {
         <span className="legend-item">
           <span className="legend-dot is-scale" />
           Thang âm
+        </span>
+      )}
+      {(stage === 'caged-penta' || stage === 'combined') && colorTones !== 'none' && (
+        <span className="legend-item">
+          <span className="legend-dot is-color" />
+          Nốt màu
         </span>
       )}
       {stage === 'combined' && (
