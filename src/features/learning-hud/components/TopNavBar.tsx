@@ -43,6 +43,15 @@ export function TopNavBar({
           <button
             type="button"
             role="tab"
+            aria-selected={appMode === 'tab'}
+            className={`mode-btn ${appMode === 'tab' ? 'is-active' : ''}`}
+            onClick={() => onSelectAppMode('tab')}
+          >
+            Chạy Tab
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={appMode === 'explore'}
             className={`mode-btn ${appMode === 'explore' ? 'is-active' : ''}`}
             onClick={() => onSelectAppMode('explore')}
@@ -57,15 +66,6 @@ export function TopNavBar({
             onClick={() => onSelectAppMode('quiz')}
           >
             Luyện tập
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={appMode === 'tab'}
-            className={`mode-btn ${appMode === 'tab' ? 'is-active' : ''}`}
-            onClick={() => onSelectAppMode('tab')}
-          >
-            Chạy Tab
           </button>
         </div>
       </div>

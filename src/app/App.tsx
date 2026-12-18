@@ -170,8 +170,8 @@ function TabWorkspace({
 }
 
 export function App() {
-  const [appMode, setAppMode] = useState<AppMode>('explore');
-  const [hasOpenedTab, setHasOpenedTab] = useState(false);
+  const [appMode, setAppMode] = useState<AppMode>('tab');
+  const [hasOpenedTab, setHasOpenedTab] = useState(true);
   const defaultSplitPct =
     typeof window !== 'undefined' && window.innerWidth <= 768 ? 42 : 50;
   const [splitPct, setSplitPct] = useState(defaultSplitPct);
